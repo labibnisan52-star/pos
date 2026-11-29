@@ -53,7 +53,7 @@ const LEDGER_LIMIT = 1000;
 const MIN = (a: string, b: string) => (a < b ? a : b);
 
 export default function ReportsPage() {
-  const { t } = useTranslation();
+  const { t } = useTranslation("en");
   const today = dhakaToday();
   const [kind, setKind] = useState<ReportKind>("monthly");
   const [day, setDay] = useState(today);

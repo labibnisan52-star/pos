@@ -8,7 +8,7 @@ import { downloadText, safeFileName, toCsv, toSpreadsheetXml, type ReportDocumen
 import { Btn, formatDate, tdClass, thClass } from "./ui";
 
 export function ExportBar({ doc }: { doc: ReportDocument | null }) {
-  const { t } = useTranslation();
+  const { t } = useTranslation("en");
   return (
     <div className="flex flex-wrap gap-2 print:hidden">
       <Btn size="sm" disabled={!doc} onClick={() => window.print()} icon={<Printer className="w-3.5 h-3.5" />}>

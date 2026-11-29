@@ -41,7 +41,7 @@ const TYPE_ICON: Record<AccountType, React.ElementType> = { cash: Banknote, bank
 const MOBILE_PROVIDERS = ["bKash", "Nagad", "Rocket", "Upay"];
 
 function AccountForm({ account, onClose, onSaved }: { account: AccountBalance | null; onClose: () => void; onSaved: () => void }) {
-  const { t } = useTranslation();
+  const { t } = useTranslation("en");
   const errorText = useErrorText();
   const [name, setName] = useState(account?.name ?? "");
   const [type, setType] = useState<AccountType>(account?.account_type ?? "bank");
@@ -175,7 +175,7 @@ function TransferForm({
   onClose: () => void;
   onSaved: () => void;
 }) {
-  const { t } = useTranslation();
+  const { t } = useTranslation("en");
   const errorText = useErrorText();
   const [idem] = useState(newIdempotencyKey);
   const [from, setFrom] = useState("");
@@ -272,7 +272,7 @@ function TransferForm({
 }
 
 export default function CashBankPage() {
-  const { t } = useTranslation();
+  const { t } = useTranslation("en");
   const errorText = useErrorText();
   const [flash, setFlash] = useFlash();
   const [showVoided, setShowVoided] = useState(false);

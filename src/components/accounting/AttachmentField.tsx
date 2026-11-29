@@ -17,7 +17,7 @@ export async function openAttachment(path: string) {
 }
 
 export function AttachmentLink({ path }: { path: string | null | undefined }) {
-  const { t } = useTranslation();
+  const { t } = useTranslation("en");
   if (!path) return null;
   return (
     <button
@@ -44,7 +44,7 @@ export function AttachmentField({
   value: string | null;
   onChange: (path: string | null) => void;
 }) {
-  const { t } = useTranslation();
+  const { t } = useTranslation("en");
   const supabase = useMemo(() => createClient(), []);
   const inputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);

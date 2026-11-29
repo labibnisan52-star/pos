@@ -69,7 +69,7 @@ function useSubmit(onDone: () => void) {
 }
 
 function FormFooter({ busy, onClose, onSave }: { busy: boolean; onClose: () => void; onSave: () => void }) {
-  const { t } = useTranslation();
+  const { t } = useTranslation("en");
   return (
     <>
       <Btn onClick={onClose}>{t("accounting.common.cancel")}</Btn>
@@ -79,7 +79,7 @@ function FormFooter({ busy, onClose, onSave }: { busy: boolean; onClose: () => v
 }
 
 function EmployeeForm({ employee, onClose, onSaved }: { employee: EmployeeRecord | null; onClose: () => void; onSaved: () => void }) {
-  const { t } = useTranslation();
+  const { t } = useTranslation("en");
   const [name, setName] = useState(employee?.name ?? "");
   const [designation, setDesignation] = useState(employee?.designation ?? "");
   const [phone, setPhone] = useState(employee?.phone ?? "");
@@ -142,7 +142,7 @@ function EmployeeForm({ employee, onClose, onSaved }: { employee: EmployeeRecord
 }
 
 function SalaryForm({ employees, month, onClose, onSaved }: { employees: EmployeeRecord[]; month: string; onClose: () => void; onSaved: () => void }) {
-  const { t } = useTranslation();
+  const { t } = useTranslation("en");
   const [employeeId, setEmployeeId] = useState("");
   const [salaryMonth, setSalaryMonth] = useState(month.slice(0, 7));
   const [amount, setAmount] = useState("");
@@ -205,7 +205,7 @@ function PayForm({
   onClose: () => void;
   onSaved: () => void;
 }) {
-  const { t } = useTranslation();
+  const { t } = useTranslation("en");
   const [account, setAccount] = useState("");
   const [date, setDate] = useState(dhakaToday());
   const [reference, setReference] = useState("");
@@ -247,7 +247,7 @@ function PayForm({
 const BILL_CATEGORY_EXCLUDE = ["employee_salary"];
 
 function BillForm({ categories, balances, onClose, onSaved }: { categories: Category[]; balances: BalancesResult; onClose: () => void; onSaved: () => void }) {
-  const { t } = useTranslation();
+  const { t } = useTranslation("en");
   const [idem] = useState(newIdempotencyKey);
   const today = dhakaToday();
   const [categoryId, setCategoryId] = useState("");
@@ -334,7 +334,7 @@ function BillForm({ categories, balances, onClose, onSaved }: { categories: Cate
 }
 
 function RecurringForm({ item, categories, onClose, onSaved }: { item: RecurringBillRecord | null; categories: Category[]; onClose: () => void; onSaved: () => void }) {
-  const { t } = useTranslation();
+  const { t } = useTranslation("en");
   const [title, setTitle] = useState(item?.title ?? "");
   const [categoryId, setCategoryId] = useState(item?.category_id ?? "");
   const [amount, setAmount] = useState(item ? String(item.amount) : "");
@@ -405,7 +405,7 @@ function RecurringForm({ item, categories, onClose, onSaved }: { item: Recurring
 }
 
 function StatusBadge({ status, dueDate }: { status: string; dueDate?: string }) {
-  const { t } = useTranslation();
+  const { t } = useTranslation("en");
   if (status === "paid") return <Badge tone="green"><CheckCircle2 className="w-3 h-3" />{t("accounting.common.paid")}</Badge>;
   if (status === "void") return <Badge>{t("accounting.common.voided")}</Badge>;
   if (dueDate && dueDate < dhakaToday()) return <Badge tone="red">{t("accounting.common.overdue")}</Badge>;
@@ -413,7 +413,7 @@ function StatusBadge({ status, dueDate }: { status: string; dueDate?: string }) 
 }
 
 export default function SalaryBillsPage() {
-  const { t } = useTranslation();
+  const { t } = useTranslation("en");
   const errorText = useErrorText();
   const [flash, setFlash] = useFlash();
   const [tab, setTab] = useState<Tab>("salaries");

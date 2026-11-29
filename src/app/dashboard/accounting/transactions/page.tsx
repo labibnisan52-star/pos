@@ -33,7 +33,7 @@ function shortId(id: string): string {
 }
 
 function AuditPanel() {
-  const { t } = useTranslation();
+  const { t } = useTranslation("en");
   const audit = useAccData<AuditEntry[]>("audit", { limit: 100 });
   const actionTone = { insert: "green", update: "blue", void: "amber", delete: "red" } as const;
   if (audit.error) return <ErrorBox error={audit.error} onRetry={audit.reload} />;
@@ -73,7 +73,7 @@ function AuditPanel() {
 }
 
 function TransactionsInner() {
-  const { t } = useTranslation();
+  const { t } = useTranslation("en");
   const searchParams = useSearchParams();
   const { period, setPeriod, range } = usePeriod(searchParams.get("account") ? "all" : "month");
   const [type, setType] = useState("");

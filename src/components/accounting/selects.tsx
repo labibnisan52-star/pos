@@ -20,7 +20,7 @@ export function AccountSelect({
   exclude?: string;
   filter?: (a: AccountBalance) => boolean;
 }) {
-  const { t } = useTranslation();
+  const { t } = useTranslation("en");
   const options = accounts.filter((a) => a.is_active && a.id !== exclude && (!filter || filter(a)));
   return (
     <select className={inputClass} value={value} onChange={(e) => onChange(e.target.value)}>
@@ -47,7 +47,7 @@ export function CategorySelect({
   onChange: (id: string) => void;
   exclude?: string[];
 }) {
-  const { t } = useTranslation();
+  const { t } = useTranslation("en");
   const options = categories.filter(
     (c) => c.kind === kind && c.is_active && c.manual_entry && !exclude.includes(c.code)
   );

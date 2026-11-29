@@ -35,7 +35,7 @@ const ACCOUNTING_TABS: Array<{ href: string; label: TranslationKey; icon: React.
 
 export default function AccountingLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const { t } = useTranslation();
+  const { t } = useTranslation("en");
 
   return (
     <div className="acc-print-root flex-1 min-h-0 flex flex-col bg-[#faf9f6] print:bg-white" style={BENGALI_FONT_STYLE}>

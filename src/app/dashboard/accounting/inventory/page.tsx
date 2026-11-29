@@ -31,7 +31,7 @@ import {
 type SortKey = "cost_value" | "potential_profit" | "stock" | "name";
 
 export default function InventoryValuationPage() {
-  const { t } = useTranslation();
+  const { t } = useTranslation("en");
   const inv = useAccData<InventoryValuation>("inventory", { threshold: 5 });
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<SortKey>("cost_value");

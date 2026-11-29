@@ -66,7 +66,7 @@ function EntryForm({
   onClose: () => void;
   onSaved: () => void;
 }) {
-  const { t } = useTranslation();
+  const { t } = useTranslation("en");
   const errorText = useErrorText();
   const [idem] = useState(newIdempotencyKey);
   const [d, setD] = useState<EntryDraft>(initial);
@@ -169,7 +169,7 @@ function EntryForm({
 }
 
 function CategoryForm({ kind, onClose, onSaved }: { kind: Kind; onClose: () => void; onSaved: () => void }) {
-  const { t } = useTranslation();
+  const { t } = useTranslation("en");
   const errorText = useErrorText();
   const groups = kind === "expense" ? ["operating_expense", "other_expense"] : ["operating_income", "other_income"];
   const [name, setName] = useState("");
@@ -217,7 +217,7 @@ function CategoryForm({ kind, onClose, onSaved }: { kind: Kind; onClose: () => v
 }
 
 export default function IncomeExpensesPage() {
-  const { t } = useTranslation();
+  const { t } = useTranslation("en");
   const [flash, setFlash] = useFlash();
   const { period, setPeriod, range } = usePeriod("month");
   const [tab, setTab] = useState<Kind>("expense");

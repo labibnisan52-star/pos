@@ -111,7 +111,7 @@ export function useAccData<T>(resource: string | null, params?: Params) {
 
 /** Translates API error codes (FIN_*) to the user's language. */
 export function useErrorText() {
-  const { t } = useTranslation();
+  const { t } = useTranslation("en");
   return useMemo(
     () => (err: unknown): string => {
       const code = err instanceof AccountingError ? err.code : "generic";

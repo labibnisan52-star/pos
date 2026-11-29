@@ -80,7 +80,7 @@ export function ChartCard({
   series: ChartSeries[];
   children: React.ReactNode;
 }) {
-  const { t } = useTranslation();
+  const { t } = useTranslation("en");
   const [asTable, setAsTable] = useState(false);
   const hasData = rows.some((r) => series.some((s) => Number(r[s.key]) !== 0));
   return (

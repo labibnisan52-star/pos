@@ -248,7 +248,7 @@ export function EmptyState({
 }
 
 export function ErrorBox({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
-  const { t } = useTranslation();
+  const { t } = useTranslation("en");
   const errorText = useErrorText();
   return (
     <div className="rounded-2xl border border-red-100 bg-red-50 p-4 flex flex-col sm:flex-row sm:items-center gap-3">
@@ -332,7 +332,7 @@ export function Modal({
   footer?: React.ReactNode;
   wide?: boolean;
 }) {
-  const { t } = useTranslation();
+  const { t } = useTranslation("en");
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -378,7 +378,7 @@ export function Field({
   optional?: boolean;
   children: React.ReactNode;
 }) {
-  const { t } = useTranslation();
+  const { t } = useTranslation("en");
   return (
     <label className="block space-y-1.5">
       <span className="text-xs font-bold text-gray-700">
@@ -429,7 +429,7 @@ export function VoidDialog({
   onClose: () => void;
   onConfirm: (reason: string) => Promise<void>;
 }) {
-  const { t } = useTranslation();
+  const { t } = useTranslation("en");
   const errorText = useErrorText();
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);

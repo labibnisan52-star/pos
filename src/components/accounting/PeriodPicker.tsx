@@ -32,7 +32,7 @@ export function PeriodPicker({
   onChange: (v: PeriodState) => void;
   presets?: PeriodPreset[];
 }) {
-  const { t } = useTranslation();
+  const { t } = useTranslation("en");
   const today = dhakaToday();
   return (
     <div className="flex flex-col sm:flex-row sm:items-center gap-2 print:hidden">

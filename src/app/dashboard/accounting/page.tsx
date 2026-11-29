@@ -15,7 +15,7 @@ import { categoryLabel } from "@/components/accounting/labels";
 import { Card, ErrorBox, Money, PageShell, SkeletonStats, StatCard, StatGrid } from "@/components/accounting/ui";
 
 export default function AccountingOverviewPage() {
-  const { t } = useTranslation();
+  const { t } = useTranslation("en");
   const { period, setPeriod, range } = usePeriod("month");
   const bucket = chooseBucket(range);
   const overview = useAccData<Overview>("overview", { from: range.from, to: range.to });

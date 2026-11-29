@@ -52,7 +52,7 @@ function InvestmentForm({
   onClose: () => void;
   onSaved: () => void;
 }) {
-  const { t } = useTranslation();
+  const { t } = useTranslation("en");
   const errorText = useErrorText();
   const [idem] = useState(newIdempotencyKey);
   const [category, setCategory] = useState<Cat>("additional");
@@ -150,7 +150,7 @@ function InvestmentForm({
 }
 
 export default function InvestmentsPage() {
-  const { t } = useTranslation();
+  const { t } = useTranslation("en");
   const [flash, setFlash] = useFlash();
   const [showVoided, setShowVoided] = useState(false);
   const [adding, setAdding] = useState(false);

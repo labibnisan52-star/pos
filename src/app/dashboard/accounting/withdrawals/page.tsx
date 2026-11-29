@@ -41,7 +41,7 @@ import {
 type Purpose = (typeof WITHDRAWAL_PURPOSES)[number];
 
 function WithdrawalForm({ balances, onClose, onSaved }: { balances: BalancesResult; onClose: () => void; onSaved: () => void }) {
-  const { t } = useTranslation();
+  const { t } = useTranslation("en");
   const errorText = useErrorText();
   const [idem] = useState(newIdempotencyKey);
   const [amount, setAmount] = useState("");
@@ -125,7 +125,7 @@ function WithdrawalForm({ balances, onClose, onSaved }: { balances: BalancesResu
 }
 
 export default function WithdrawalsPage() {
-  const { t } = useTranslation();
+  const { t } = useTranslation("en");
   const [flash, setFlash] = useFlash();
   const { period, setPeriod, range } = usePeriod("all");
   const [showVoided, setShowVoided] = useState(false);

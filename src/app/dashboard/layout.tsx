@@ -34,7 +34,7 @@ import VisualSearchSyncBoot from "@/components/VisualSearchSyncBoot";
 import { TablePageSkeleton } from "@/components/ui/skeleton";
 import { OfflineStatusBanner } from "@/components/ui/data-loader";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
-import { useTranslation } from "@/lib/i18n";
+import { translate, useTranslation } from "@/lib/i18n";
 import PendingSalesSheet from "@/components/offline/PendingSalesSheet";
 
 function NavLinkSpinner({
@@ -127,7 +127,7 @@ export default function DashboardLayout({
       name: "Accounting",
       href: "/dashboard/accounting",
       icon: Calculator,
-      label: t("accounting.nav.title"),
+      label: translate("accounting.nav.title", undefined, "en"),
     },
     { name: "Settings", href: "/dashboard/settings", icon: Settings },
     {

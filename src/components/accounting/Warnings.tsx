@@ -15,7 +15,7 @@ import { formatDate, Notice } from "./ui";
  * unexplained difference between net worth and recorded equity.
  */
 export function FinancialWarnings({ position, performance }: { position: Position; performance?: ProfitLoss }) {
-  const { t } = useTranslation();
+  const { t } = useTranslation("en");
   const items: React.ReactNode[] = [];
 
   if (position.account_count === 0) {

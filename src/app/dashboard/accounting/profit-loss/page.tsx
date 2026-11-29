@@ -14,7 +14,7 @@ import { categoryLabel } from "@/components/accounting/labels";
 import { Card, ErrorBox, formatDate, formatDateTime, Money, Notice, PageShell, SkeletonRows, StatCard, StatGrid } from "@/components/accounting/ui";
 
 export default function ProfitLossPage() {
-  const { t } = useTranslation();
+  const { t } = useTranslation("en");
   const { period, setPeriod, range } = usePeriod("month");
   const pl = useAccData<ProfitLoss>("profit-loss", { from: range.from, to: range.to });
 
