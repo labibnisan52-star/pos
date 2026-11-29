@@ -73,3 +73,4 @@ $$;
 
 GRANT EXECUTE ON FUNCTION public.delete_pos_sale(uuid) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.delete_pos_sale(uuid) TO service_role;
+

@@ -55,3 +55,23 @@ input[type="number"] {
 .quick-add-in {
   animation: quick-add-in 160ms ease-out;
 }
+
+/* Accounting reports: print only the report content, unclipped by the app shell */
+@media print {
+  body:has(.acc-print-root) aside,
+  body:has(.acc-print-root) header,
+  body:has(.acc-print-root) nav {
+    display: none !important;
+  }
+  body:has(.acc-print-root) .h-dvh,
+  body:has(.acc-print-root) main,
+  body:has(.acc-print-root) .acc-print-root,
+  body:has(.acc-print-root) .acc-print-root * {
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+  }
+  body:has(.acc-print-root) {
+    background: #fff !important;
+  }
+}

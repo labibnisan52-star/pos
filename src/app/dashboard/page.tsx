@@ -289,12 +289,20 @@ export default function DashboardPage() {
       // 4. Fetch Expenses
       const { data: expData, error: expError } = await supabase
         .from("expenses")
-        .select("description, amount")
+        .select("*")
         .gte("expense_date", startStr)
         .lte("expense_date", endStr);
 
       if (!expError) {
-        setExpenses(expData || []);
+        // Voided (reversed) expenses stay in the books for audit but never count
+        setExpenses(
+          (expData || [])
+            .filter((e: { status?: string | null }) => (e.status ?? "active") !== "void")
+            .map((e: { description: string; amount: number }) => ({
+              description: e.description,
+              amount: e.amount,
+            }))
+        );
       } else {
         setExpenses([]);
       }

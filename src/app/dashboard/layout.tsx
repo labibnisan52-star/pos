@@ -25,6 +25,7 @@ import {
   WifiOff,
   RefreshCw,
   AlertCircle,
+  Calculator,
 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { createClient } from "@/utils/supabase/client";
@@ -104,7 +105,13 @@ export default function DashboardLayout({
     window.location.href = "/";
   };
 
-  const allNavItems = [
+  const allNavItems: Array<{
+    name: string;
+    href: string;
+    icon: React.ElementType;
+    external?: boolean;
+    label?: string;
+  }> = [
     { name: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
     { name: "POS", href: "/dashboard/pos", icon: Store },
     { name: "Returns", href: "/dashboard/returns", icon: RotateCcw },
@@ -116,6 +123,12 @@ export default function DashboardLayout({
     { name: "Dues", href: "/dashboard/dues", icon: Coins },
     { name: "History", href: "/dashboard/history", icon: History },
     { name: "Analytics", href: "/dashboard/analytics", icon: BarChart2 },
+    {
+      name: "Accounting",
+      href: "/dashboard/accounting",
+      icon: Calculator,
+      label: t("accounting.nav.title"),
+    },
     { name: "Settings", href: "/dashboard/settings", icon: Settings },
     {
       name: "Public Catalog",
@@ -153,7 +166,8 @@ export default function DashboardLayout({
       pathname.startsWith("/dashboard/analytics") ||
       pathname.startsWith("/dashboard/products") ||
       pathname.startsWith("/dashboard/purchases") ||
-      pathname.startsWith("/dashboard/investors"));
+      pathname.startsWith("/dashboard/investors") ||
+      pathname.startsWith("/dashboard/accounting"));
 
   if (loading || !user) {
     return (
@@ -188,7 +202,7 @@ export default function DashboardLayout({
             </span>
             {currentNav && (
               <span className="text-xs font-semibold text-gray-500">
-                / {currentNav.name}
+                / {currentNav.label ?? currentNav.name}
               </span>
             )}
           </div>
@@ -325,7 +339,7 @@ export default function DashboardLayout({
                           isActive || isPending ? "text-gray-900" : "text-gray-400"
                         }`}
                       />
-                      <span className="flex-1">{item.name}</span>
+                      <span className="flex-1">{item.label ?? item.name}</span>
                       <NavLinkSpinner forcePending={isPending} className="text-gray-600" />
                     </Link>
                   );
@@ -419,7 +433,7 @@ export default function DashboardLayout({
                   prefetch={!item.external}
                   target={item.external ? "_blank" : undefined}
                   rel={item.external ? "noopener noreferrer" : undefined}
-                  title={!isExpanded ? item.name : undefined}
+                  title={!isExpanded ? item.label ?? item.name : undefined}
                   onClick={() => {
                     if (!item.external && pathname !== item.href) {
                       setPendingHref(item.href);
@@ -440,7 +454,7 @@ export default function DashboardLayout({
                   />
                   {isExpanded && (
                     <span className="font-semibold text-sm truncate flex-1">
-                      {item.name}
+                      {item.label ?? item.name}
                     </span>
                   )}
                   <NavLinkSpinner forcePending={isPending} className="text-gray-600" />
