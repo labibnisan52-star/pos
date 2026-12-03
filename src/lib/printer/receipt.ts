@@ -6,12 +6,11 @@ import type {
   StorePrintSettings,
 } from "@/components/ReceiptModal";
 import { EscPosEncoder } from "./escpos";
-import { canvasToEscPosRaster, ensureFontsReady } from "./raster";
-import { getPaperWidthDots, loadUsbPrinterSettings } from "./settings";
-import { write } from "./webusb";
+import { bengaliFontStack, canvasToEscPosRaster, canvasToMonoBitmap, ensureFontsReady } from "./raster";
+import { DOTS_PER_MM, getPaperWidthDots, isTsplPrinter, loadUsbPrinterSettings } from "./settings";
+import { buildTsplBitmapJob } from "./tspl";
+import { write } from "./transport";
 
-const BENGALI_FONT_STACK =
-  "'Noto Sans Bengali', var(--font-noto-bengali), Arial, Helvetica, sans-serif";
 
 function wrapText(
   ctx: CanvasRenderingContext2D,
@@ -65,12 +64,12 @@ export function buildReceiptCanvas(
 
   // Shop header
   ctx.textAlign = "center";
-  ctx.font = `900 ${Math.round(24 * scale)}px ${BENGALI_FONT_STACK}`;
+  ctx.font = `900 ${Math.round(24 * scale)}px ${bengaliFontStack()}`;
   ctx.fillText(storeSettings.shopName || "RIZQ", W / 2, y, W - padX * 2);
   y += Math.round(30 * scale);
 
   if (storeSettings.shopAddress) {
-    ctx.font = `600 ${Math.round(14 * scale)}px ${BENGALI_FONT_STACK}`;
+    ctx.font = `600 ${Math.round(14 * scale)}px ${bengaliFontStack()}`;
     for (const line of wrapText(ctx, storeSettings.shopAddress, W - padX * 2)) {
       ctx.fillText(line, W / 2, y);
       y += Math.round(18 * scale);
@@ -78,7 +77,7 @@ export function buildReceiptCanvas(
   }
 
   if (storeSettings.shopPhone) {
-    ctx.font = `600 ${Math.round(14 * scale)}px ${BENGALI_FONT_STACK}`;
+    ctx.font = `600 ${Math.round(14 * scale)}px ${bengaliFontStack()}`;
     ctx.fillText(`Tel: ${storeSettings.shopPhone}`, W / 2, y, W - padX * 2);
     y += Math.round(20 * scale);
   }
@@ -118,7 +117,7 @@ export function buildReceiptCanvas(
 
   const drawRow = (left: string, right: string, bold = false, size = 15) => {
     const px = Math.round(size * scale);
-    ctx.font = `${bold ? "800" : "600"} ${px}px ${BENGALI_FONT_STACK}`;
+    ctx.font = `${bold ? "800" : "600"} ${px}px ${bengaliFontStack()}`;
     ctx.textAlign = "left";
     ctx.fillText(left, padX, y, W * 0.56);
     ctx.textAlign = "right";
@@ -147,7 +146,7 @@ export function buildReceiptCanvas(
       : item.name;
 
     ctx.textAlign = "left";
-    ctx.font = `700 ${Math.round(15 * scale)}px ${BENGALI_FONT_STACK}`;
+    ctx.font = `700 ${Math.round(15 * scale)}px ${bengaliFontStack()}`;
     for (const line of wrapText(ctx, itemTitle, W - padX * 2)) {
       ctx.fillText(line, padX, y);
       y += Math.round(19 * scale);
@@ -182,7 +181,7 @@ export function buildReceiptCanvas(
 
   if (storeSettings.receiptFooter) {
     ctx.textAlign = "center";
-    ctx.font = `700 ${Math.round(14 * scale)}px ${BENGALI_FONT_STACK}`;
+    ctx.font = `700 ${Math.round(14 * scale)}px ${bengaliFontStack()}`;
     for (const line of wrapText(ctx, storeSettings.receiptFooter, W - padX * 2)) {
       ctx.fillText(line, W / 2, y);
       y += Math.round(19 * scale);
@@ -210,6 +209,30 @@ export async function printReceiptEscPos(
   const settings = loadUsbPrinterSettings();
   const paperWidthDots = getPaperWidthDots(settings.paperWidthMm);
   const canvas = buildReceiptCanvas(order, storeSettings, paperWidthDots);
+
+  if (isTsplPrinter(settings) && settings.receiptCommandSet === "tspl") {
+    // Label printer in label mode: print the receipt as one continuous "label"
+    // (GAP 0) whose length is the receipt length plus the tear-off margin.
+    const tearMarginMm = Math.max(3, settings.receiptExtraFeedLines * 3);
+    const lengthMm = Math.ceil(canvas.height / DOTS_PER_MM) + tearMarginMm;
+    await write(
+      buildTsplBitmapJob(canvasToMonoBitmap(canvas, 175), {
+        widthMm: settings.paperWidthMm,
+        heightMm: lengthMm,
+        gapMm: 0,
+        density: settings.density,
+        speed: settings.labelSpeed,
+        rotate180: settings.labelRotate180,
+        offsetYMm: 0,
+        invert: settings.invertBitmap,
+        copies: 1,
+        cut: settings.cutAfterPrint,
+        cashDrawer: settings.openCashDrawer,
+      })
+    );
+    return;
+  }
+
   const raster = canvasToEscPosRaster(canvas, { bandHeight: 128, threshold: 175 });
 
   const encoder = new EscPosEncoder()

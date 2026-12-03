@@ -40,6 +40,49 @@ Because Model 587CII is a receipt printer without a label gap sensor or auto-cut
 
 ---
 
+## Xprinter XP-365B (labels 30 × 40 mm + receipts)
+
+The XP-365B is a 203 DPI label printer with a gap sensor. RIZQ talks to it in
+**TSPL** (its native label language), so every label stops exactly on the
+next label — no manual feed tuning. Everything (Bangla text, barcode, price)
+is sent as a 1-bit image, so no printer fonts or drivers are needed.
+
+### One-time setup
+1. **Dashboard → Settings → printer card → Printer model: _Xprinter XP-365B_.**
+   This applies the preset: 30 mm wide × 40 mm tall labels, 2 mm gap, density 8, speed 4.
+   (If your rolls are 40 mm wide × 30 mm tall, just swap the two numbers — the layout adapts.)
+2. Load the 30 × 40 mm label roll, close the lid, press **FEED** once: it should stop at the next label.
+3. Choose **Connection: USB cable** (recommended) or **Bluetooth**, press **Connect Printer** and pick the XP-365B.
+4. Press **Gap Calibration** once (the printer feeds 1–3 labels to measure them).
+5. Press **Test Print**. If the label is upside down, tick **Rotate 180°**. If it is off-centre,
+   use **Move Left/Right** / **Move Up/Down** (0.5 mm steps). Only if a label prints as a solid black
+   block, tick **Invert colors**.
+
+After that, every **Print label** button (Products, Quick Add) and the **Print** button on the
+sale receipt go straight to the XP-365B.
+
+### USB notes per computer
+- **Windows**: Chrome can't open a USB printer that is owned by the Windows printer driver.
+  Either install the driver and use the label dialog's *System Print* fallback (it prints the same
+  design at the configured size), or — for one-click direct printing — use **Zadig**
+  (zadig.akeo.ie) once: *Options → List All Devices → XP-365B (Interface 0) → WinUSB → Replace Driver*.
+- **macOS**: remove the printer from *System Settings → Printers & Scanners*, unplug/replug.
+- **Android**: Chrome + USB-OTG cable works directly.
+
+### Bluetooth notes
+- Browsers can only use **Bluetooth Low Energy**. Chrome/Edge on Android, Windows, macOS and ChromeOS work;
+  iPhone/iPad do not (no Web Bluetooth). If the picker shows two names for the printer, choose the BLE one.
+- Bluetooth is slower than USB (a receipt takes a few seconds). Labels are small and print quickly.
+
+### Receipts on the XP-365B
+The XP-365B prints whatever roll is loaded. For receipts, load a continuous 58/80 mm thermal roll and
+set **Paper Width**. The default *Label mode (TSPL)* prints each receipt as one continuous page that
+stops at the tear bar — no mode switching needed. Choose *Receipt mode (ESC/POS)* only if you have
+switched the printer itself into receipt mode. **Run Gap Calibration after switching between a label
+roll and a receipt roll.** The cash-drawer port (24 V) is supported via *Open cash drawer after each receipt*.
+
+---
+
 ## 5. Troubleshooting
 - **"Unable to claim interface" / "প্রিন্টার ইন্টারফেস দখল করা যায়নি"**:
   - Remove the printer from macOS **System Settings > Printers & Scanners**, unplug & replug USB, and close other tabs/apps.

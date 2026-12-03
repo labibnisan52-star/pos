@@ -1,16 +1,38 @@
 "use client";
 
+import { packMonochrome } from "./tspl";
+
 /**
  * Ensures web fonts (including Noto Sans Bengali) are ready before drawing on canvas.
  */
 export async function ensureFontsReady(): Promise<void> {
   if (typeof document !== "undefined" && document.fonts?.ready) {
     try {
+      // Fonts load on demand: request the Bengali face explicitly so the
+      // canvas never falls back to a system font on the first print.
+      const stack = bengaliFontStack();
+      await Promise.all([
+        document.fonts.load(`700 16px ${stack}`, "অআক ৳ Aa1"),
+        document.fonts.load(`900 16px ${stack}`, "অআক ৳ Aa1"),
+      ]);
       await document.fonts.ready;
     } catch {
       // Ignore font loading warnings
     }
   }
+}
+
+/**
+ * Canvas-safe Bengali font stack. Canvas `font` strings cannot contain CSS
+ * `var()` (the whole assignment is silently ignored), so resolve the real
+ * next/font family name from the --font-noto-bengali variable.
+ */
+export function bengaliFontStack(): string {
+  let resolved = "";
+  if (typeof document !== "undefined") {
+    resolved = getComputedStyle(document.documentElement).getPropertyValue("--font-noto-bengali").trim();
+  }
+  return [resolved, "'Noto Sans Bengali'", "Arial", "Helvetica", "sans-serif"].filter(Boolean).join(", ");
 }
 
 export interface RasterEncodeOptions {
@@ -105,3 +127,11 @@ export function canvasToEscPosRaster(
   return new Uint8Array(outChunks);
 }
 
+
+/** Canvas → 1-bit bitmap (1 = black) for TSPL BITMAP. */
+export function canvasToMonoBitmap(canvas: HTMLCanvasElement, threshold = 160) {
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  if (!ctx) throw new Error("Canvas 2D context unavailable");
+  const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  return packMonochrome(img.data, canvas.width, canvas.height, threshold);
+}

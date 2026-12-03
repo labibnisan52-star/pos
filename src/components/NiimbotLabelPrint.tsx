@@ -384,11 +384,21 @@ export default function NiimbotLabelPrint({
 
       try {
         setStatus((s) => ({ ...s, isPrinting: true, error: null }));
-        await drawLabel();
-
-        const canvas = canvasRef.current;
-        if (!canvas) throw new Error("Canvas not found");
-        const dataUrl = canvas.toDataURL("image/png");
+        // Render at the label size configured in Settings (e.g. 30x40mm for
+        // the Xprinter XP-365B) so the OS driver prints the same design.
+        const { loadUsbPrinterSettings } = await import("@/lib/printer/settings");
+        const { buildLabelCanvas, labelSizeDots } = await import("@/lib/printer/label");
+        const { ensureFontsReady } = await import("@/lib/printer/raster");
+        await ensureFontsReady();
+        const printerSettings = loadUsbPrinterSettings();
+        const pageW = printerSettings.labelWidthMm;
+        const pageH = printerSettings.labelHeightMm;
+        const size = labelSizeDots(printerSettings);
+        const dataUrl = buildLabelCanvas(
+          { productName, price: productPrice, barcode: effectiveBarcode },
+          size.width,
+          size.height
+        ).toDataURL("image/png");
 
         const iframe = document.createElement("iframe");
         iframe.style.position = "fixed";
@@ -420,12 +430,12 @@ export default function NiimbotLabelPrint({
     <meta charset="utf-8" />
     <title>Print Label - ${productName.replace(/[<>&"]/g, "")}</title>
     <style>
-      @page { size: 50mm 20mm; margin: 0; }
+      @page { size: ${pageW}mm ${pageH}mm; margin: 0; }
       * { box-sizing: border-box; margin: 0; padding: 0; }
       body { background: #fff; }
       .label-page {
-        width: 50mm;
-        height: 20mm;
+        width: ${pageW}mm;
+        height: ${pageH}mm;
         display: flex;
         align-items: center;
         justify-content: center;
@@ -475,7 +485,7 @@ export default function NiimbotLabelPrint({
         });
       }
     },
-    [barcodeValue, drawLabel, productName, t]
+    [barcodeValue, effectiveBarcode, productName, productPrice, t]
   );
 
   const handleOpenPrintModal = useCallback(() => {
