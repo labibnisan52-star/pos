@@ -5,6 +5,14 @@ import { createPortal } from "react-dom";
 import Barcode from "react-barcode";
 import { useTranslation } from "@/lib/i18n";
 import { Z_INDEX } from "@/lib/z-index";
+import {
+  loadUsbPrinterSettings,
+  PRINTER_SETTINGS_EVENT,
+  saveUsbPrinterSettings,
+  XP365B_PRESET,
+  type PrinterConnection,
+  type UsbPrinterSettings,
+} from "@/lib/printer/settings";
 
 // We import types statically because TypeScript strips them at build time, avoiding SSR execution.
 import type { NiimbotAbstractClient } from "@mmote/niimbluelib";
@@ -31,13 +39,17 @@ let globalConnected = false;
 const PRINTER_MODE_STORAGE_KEY = "rizq_label_printer_mode";
 const PRINTER_MODE_EVENT = "rizq-label-printer-mode-change";
 
-type LabelPrinterMode = "device" | "bluetooth";
+type LabelPrinterMode = "device" | "bluetooth" | "xprinter";
+
+function isLabelPrinterMode(v: unknown): v is LabelPrinterMode {
+  return v === "device" || v === "bluetooth" || v === "xprinter";
+}
 
 function readSavedPrinterMode(): LabelPrinterMode {
   if (typeof window === "undefined") return "device";
   try {
     const saved = localStorage.getItem(PRINTER_MODE_STORAGE_KEY);
-    return saved === "bluetooth" ? "bluetooth" : "device";
+    return isLabelPrinterMode(saved) ? saved : "device";
   } catch {
     return "device";
   }
@@ -177,6 +189,10 @@ export default function NiimbotLabelPrint({
   const [printerMode, setPrinterMode] = useState<LabelPrinterMode>(() =>
     readSavedPrinterMode()
   );
+  const [printerSettings, setPrinterSettings] = useState<UsbPrinterSettings>(() =>
+    loadUsbPrinterSettings()
+  );
+
   const [printQtyInput, setPrintQtyInput] = useState("1");
   const [portalMounted, setPortalMounted] = useState(false);
   const [rememberMode, setRememberMode] = useState(true);
@@ -192,20 +208,38 @@ export default function NiimbotLabelPrint({
     const mountTimer = setTimeout(() => setPortalMounted(true), 0);
     const onModeSync = (e: Event) => {
       const next = (e as CustomEvent<LabelPrinterMode>).detail;
-      if (next === "device" || next === "bluetooth") {
+      if (isLabelPrinterMode(next)) {
         setPrinterMode(next);
       }
     };
+    const onSettingsSync = (e: Event) => {
+      const next = (e as CustomEvent<UsbPrinterSettings>).detail;
+      if (next) setPrinterSettings(next);
+    };
     window.addEventListener(PRINTER_MODE_EVENT, onModeSync);
+    window.addEventListener(PRINTER_SETTINGS_EVENT, onSettingsSync);
     return () => {
       clearTimeout(mountTimer);
       window.removeEventListener(PRINTER_MODE_EVENT, onModeSync);
+      window.removeEventListener(PRINTER_SETTINGS_EVENT, onSettingsSync);
     };
   }, []);
 
   const handleSelectPrinterMode = (mode: LabelPrinterMode) => {
     setPrinterMode(mode);
     savePrinterMode(mode);
+    // Picking the XP-365B switches the direct-print profile to it (keeps a
+    // label size the owner already tuned for the XP-365B in Settings).
+    if (mode === "xprinter" && loadUsbPrinterSettings().printerModel !== "xprinter-xp365b") {
+      setPrinterSettings(saveUsbPrinterSettings(XP365B_PRESET));
+    }
+  };
+
+  const handleSelectConnection = async (connection: PrinterConnection) => {
+    if (connection === printerSettings.connection) return;
+    const printer = await import("@/lib/printer");
+    await printer.disconnectPrinter();
+    setPrinterSettings(saveUsbPrinterSettings({ connection }));
   };
   const printQty = Math.max(1, parseInt(printQtyInput, 10) || 1);
   const setPrintQty = (val: number | ((prev: number) => number)) => {
@@ -330,6 +364,43 @@ export default function NiimbotLabelPrint({
       });
     }
   }, [barcodeValue, drawLabel, t]);
+
+  /** Xprinter XP-365B: TSPL label over USB or Bluetooth (no system dialog). */
+  const executeXprinterPrint = useCallback(
+    async (quantityToPrint: number = 1) => {
+      const count = Math.max(1, Math.min(1000, quantityToPrint));
+      if (!barcodeValue) {
+        setPrintDialogError({ isRfidError: false, message: t("labelPrint.noBarcode"), qty: count });
+        return;
+      }
+      try {
+        if (loadUsbPrinterSettings().printerModel !== "xprinter-xp365b") {
+          setPrinterSettings(saveUsbPrinterSettings(XP365B_PRESET));
+        }
+        const printer = await import("@/lib/printer");
+        if (!printer.isDirectPrintSupported()) {
+          throw new Error(
+            loadUsbPrinterSettings().connection === "bluetooth"
+              ? t("usbPrinter.bleUnsupported")
+              : t("usbPrinter.unsupported")
+          );
+        }
+        if (!printer.getStatus().connected) {
+          setStatus((s) => ({ ...s, isConnecting: true, error: null }));
+          const reconnected = await printer.autoReconnectPrinter();
+          if (!reconnected) await printer.connectPrinter();
+        }
+        setStatus((s) => ({ ...s, isConnecting: false, isPrinting: true, error: null }));
+        await printer.printLabel({ productName, price: productPrice, barcode: effectiveBarcode }, count);
+        setStatus((s) => ({ ...s, isPrinting: false, connected: true }));
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : t("usbPrinter.deviceDisconnected");
+        setStatus((s) => ({ ...s, isConnecting: false, isPrinting: false, error: msg }));
+        setPrintDialogError({ isRfidError: false, isUsbFallbackAvailable: true, message: msg, qty: count });
+      }
+    },
+    [barcodeValue, effectiveBarcode, productName, productPrice, t]
+  );
 
   const executeDevicePrint = useCallback(
     async (quantityToPrint: number = 1, forceSystemPrint = false) => {
@@ -575,7 +646,7 @@ export default function NiimbotLabelPrint({
               <label className="block text-xs font-semibold text-gray-600 mb-2 text-center">
                 {t("labelPrint.printerMode")}
               </label>
-              <div className="grid grid-cols-2 gap-2 p-1 bg-gray-100 rounded-xl border border-gray-200">
+              <div className="grid grid-cols-3 gap-1.5 p-1 bg-gray-100 rounded-xl border border-gray-200">
                 <button
                   type="button"
                   onClick={() => handleSelectPrinterMode("device")}
@@ -598,7 +669,45 @@ export default function NiimbotLabelPrint({
                 >
                   {t("labelPrint.niimbotDirect")}
                 </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectPrinterMode("xprinter")}
+                  className={`min-h-[44px] px-2.5 py-2 rounded-lg text-[11px] font-bold transition-colors leading-tight ${
+                    printerMode === "xprinter"
+                      ? "bg-black text-white shadow-sm"
+                      : "text-gray-600 hover:text-gray-900"
+                  }`}
+                >
+                  {t("labelPrint.xprinterDirect")}
+                </button>
               </div>
+
+              {printerMode === "xprinter" && (
+                <div className="mt-2.5 flex items-center justify-between gap-2 rounded-xl border border-gray-200 bg-white px-3 py-2">
+                  <span className="text-[11px] font-semibold text-gray-600">
+                    {t("labelPrint.xprinterLabelSize", {
+                      width: printerSettings.labelWidthMm,
+                      height: printerSettings.labelHeightMm,
+                    })}
+                  </span>
+                  <div className="inline-flex gap-1 bg-gray-100 rounded-lg p-0.5">
+                    {(["usb", "bluetooth"] as const).map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        onClick={() => void handleSelectConnection(c)}
+                        className={`min-h-[30px] px-2.5 rounded-md text-[11px] font-bold transition-colors ${
+                          printerSettings.connection === c
+                            ? "bg-black text-white"
+                            : "text-gray-600 hover:text-gray-900"
+                        }`}
+                      >
+                        {c === "usb" ? t("usbPrinter.connectionUsb") : t("usbPrinter.connectionBluetooth")}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="flex space-x-2 w-full">
@@ -615,6 +724,8 @@ export default function NiimbotLabelPrint({
                   setShowModal(false);
                   if (printerMode === "device") {
                     executeDevicePrint(printQty);
+                  } else if (printerMode === "xprinter") {
+                    void executeXprinterPrint(printQty);
                   } else {
                     executePrint(printQty);
                   }

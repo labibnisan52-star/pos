@@ -108,6 +108,8 @@ export const bn: TranslationDictionary = {
     statusFailed: "ব্যর্থ",
   },
   labelPrint: {
+    xprinterDirect: "Xprinter XP-365B",
+    xprinterLabelSize: "{width}×{height}mm লেবেল",
     printerMode: "প্রিন্টার মোড",
     niimbotDirect: "NIIMBOT সরাসরি (RFID রোল)",
     devicePrinter: "ডিভাইস প্রিন্টার (যেকোনো রোল)",

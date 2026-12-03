@@ -106,6 +106,8 @@ export const en = {
     statusFailed: "Failed",
   },
   labelPrint: {
+    xprinterDirect: "Xprinter XP-365B",
+    xprinterLabelSize: "{width}×{height}mm label",
     printerMode: "Printer Mode",
     niimbotDirect: "NIIMBOT Direct (RFID Roll)",
     devicePrinter: "Device Printer (Any Roll)",
