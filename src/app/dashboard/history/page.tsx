@@ -4,27 +4,20 @@ import React, { useState, useEffect, useCallback, useMemo } from "react";
 import {
   Search,
   ChevronDown,
-  ChevronLeft,
   ChevronRight,
-  ArrowUpDown,
-  CreditCard,
-  Smartphone,
-  Banknote,
   Download,
-  RotateCcw,
-  CheckCircle2,
-  XCircle,
-  Clock,
   Package,
-  ShoppingCart,
   RefreshCw,
-  Printer,
-  Coins,
+  Calendar,
+  ReceiptText,
   Trash2,
+  Clock,
+  CheckCircle2,
+  Loader2,
 } from "lucide-react";
 import { createClient } from "@/utils/supabase/client";
 import { useAuth } from "@/context/AuthContext";
-import { useTranslation } from "@/lib/i18n";
+import { useTranslation, type TranslationKey } from "@/lib/i18n";
 import { Z_INDEX } from "@/lib/z-index";
 import {
   calculateLineTotal,
@@ -35,6 +28,11 @@ import {
 } from "@/lib/calculations";
 import ReceiptModal, { ReceiptOrderData } from "@/components/ReceiptModal";
 import CollectDueModal, { CollectDueOrder } from "@/components/CollectDueModal";
+
+/** UI language for this screen (the mockup is English; switch to "bn" for Bangla). */
+const LOCALE = "en" as const;
+const ACCENT = "#c4552c";
+const PAGE_SIZE = 20;
 
 type SaleOrder = {
   id: string;
@@ -56,6 +54,7 @@ type SaleOrder = {
   payment_method: string;
   status: string;
   item_count: number;
+  product_names: string;
 };
 
 type PurchaseOrder = {
@@ -83,113 +82,59 @@ type SalesReturn = {
   restocked: boolean;
 };
 
+type DetailItem = {
+  name: string;
+  sub: string;
+  qty: number;
+  unitPrice: number;
+  cost: number;
+  revenue: number;
+};
+
 type DatePeriod = "All Time" | "Today" | "This Week" | "This Month";
+type Tab = "sales" | "returns" | "purchase";
 
-const formatDate = (iso: string) =>
-  new Date(iso).toLocaleDateString("en-GB", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-  });
-
-const formatTime = (iso: string) =>
-  new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-
-const shortId = (id: string) =>
-  "#" + id.replace(/-/g, "").slice(0, 8).toUpperCase();
+const formatTime = (iso: string) => new Date(iso).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" });
+const shortId = (id: string) => "#" + id.replace(/-/g, "").slice(0, 8).toUpperCase();
+const taka = (n: number) => `৳${formatBDT(n)}`;
 
 const getOrderTotal = (o: SaleOrder): number => {
-  if (
-    o.grand_total !== undefined &&
-    o.grand_total !== null &&
-    (Number(o.grand_total) > 0 || Number(o.subtotal) > 0)
-  ) {
+  if (o.grand_total !== undefined && o.grand_total !== null && (Number(o.grand_total) > 0 || Number(o.subtotal) > 0)) {
     return Number(o.grand_total);
   }
   return Number(o.total_amount) || 0;
 };
 
-const getOrderDiscount = (o: SaleOrder): number =>
-  Number(o.discount_amount ?? o.discount ?? 0) || 0;
+const getOrderDiscount = (o: SaleOrder): number => Number(o.discount_amount ?? o.discount ?? 0) || 0;
 
-const PaymentIcon = ({ method }: { method: string }) => {
-  const m = method?.toLowerCase() ?? "";
-  if (m.includes("cash"))
-    return <Banknote className="w-3.5 h-3.5 text-gray-500 shrink-0" />;
-  if (m.includes("card"))
-    return <CreditCard className="w-3.5 h-3.5 text-gray-500 shrink-0" />;
-  return <Smartphone className="w-3.5 h-3.5 text-gray-500 shrink-0" />;
-};
+function localDay(iso: string) {
+  const d = new Date(iso);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
 
-const SaleBadge = ({
-  status,
-  paymentStatus,
-}: {
-  status: string;
-  paymentStatus?: string;
-}) => {
-  const s = status?.toLowerCase() ?? "completed";
-  if (s === "refunded") {
-    return (
-      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-gray-900 text-white">
-        <RotateCcw className="w-3 h-3" /> Refunded
-      </span>
-    );
-  }
-  if (paymentStatus === "Partial") {
-    return (
-      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">
-        <Clock className="w-3 h-3" /> Partial Due
-      </span>
-    );
-  }
-  if (paymentStatus === "Unpaid") {
-    return (
-      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-red-100 text-red-800">
-        <Clock className="w-3 h-3" /> Unpaid
-      </span>
-    );
-  }
+function Avatar({ name }: { name: string }) {
   return (
-    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800">
-      <CheckCircle2 className="w-3 h-3" /> Paid
+    <span className="w-8 h-8 rounded-full bg-[#f1efea] text-gray-700 text-xs font-bold flex items-center justify-center shrink-0">
+      {(name || "W").trim().charAt(0).toUpperCase()}
     </span>
   );
-};
-
-const PurchaseBadge = ({ status }: { status: string }) => {
-  const s = status?.toLowerCase() ?? "received";
-  const styles: Record<string, string> = {
-    received: "bg-emerald-50 text-emerald-800",
-    pending: "bg-amber-100 text-amber-800",
-    cancelled: "bg-gray-900 text-white",
-  };
-  const icons: Record<string, React.ReactNode> = {
-    received: <CheckCircle2 className="w-3 h-3" />,
-    pending: <Clock className="w-3 h-3" />,
-    cancelled: <XCircle className="w-3 h-3" />,
-  };
-  const label = s.charAt(0).toUpperCase() + s.slice(1);
-  return (
-    <span
-      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold ${
-        styles[s] ?? styles.received
-      }`}
-    >
-      {icons[s] ?? icons.received} {label}
-    </span>
-  );
-};
+}
 
 export default function HistoryPage() {
   const supabase = useMemo(() => createClient(), []);
   const { role } = useAuth();
+  const { t } = useTranslation();
+  const { t: tt } = useTranslation(LOCALE);
+  const tk = (k: string, vars?: Record<string, string | number>) => tt(k as TranslationKey, vars);
+  const isOwner = role !== "salesman";
 
-  const [activeTab, setActiveTab] = useState<"sales" | "returns" | "purchase">(
-    "sales"
-  );
+  const [activeTab, setActiveTab] = useState<Tab>("sales");
   const [search, setSearch] = useState("");
   const [paymentFilter, setPaymentFilter] = useState("All Payments");
+  const [datePeriod, setDatePeriod] = useState<DatePeriod>("All Time");
+  const [visible, setVisible] = useState(PAGE_SIZE);
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const [details, setDetails] = useState<Record<string, DetailItem[] | "loading">>({});
 
   // Deep link from the dashboard search box: ?q=…
   useEffect(() => {
@@ -198,49 +143,89 @@ export default function HistoryPage() {
     const id = setTimeout(() => setSearch(q), 0);
     return () => clearTimeout(id);
   }, []);
-  const [datePeriod, setDatePeriod] = useState<DatePeriod>("All Time");
-  const [sortOrder, setSortOrder] = useState<
-    "newest" | "oldest" | "highest" | "lowest"
-  >("newest");
-  const [currentPage, setCurrentPage] = useState(1);
-  const ITEMS_PER_PAGE = 10;
 
   const [salesOrders, setSalesOrders] = useState<SaleOrder[]>([]);
   const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>([]);
   const [salesReturns, setSalesReturns] = useState<SalesReturn[]>([]);
   const [loading, setLoading] = useState(true);
-  const [receiptOrder, setReceiptOrder] = useState<ReceiptOrderData | null>(
-    null
-  );
+  const [receiptOrder, setReceiptOrder] = useState<ReceiptOrderData | null>(null);
   const [loadingReceiptId, setLoadingReceiptId] = useState<string | null>(null);
-
-  const { t } = useTranslation();
 
   // Delete Sale State
   const [orderToDelete, setOrderToDelete] = useState<SaleOrder | null>(null);
   const [isDeletingOrder, setIsDeletingOrder] = useState(false);
-  const [deleteToast, setDeleteToast] = useState<{
-    type: "success" | "error";
-    text: string;
-  } | null>(null);
+  const [deleteToast, setDeleteToast] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
   // Collect Due Modal State
-  const [selectedOrderForDue, setSelectedOrderForDue] =
-    useState<CollectDueOrder | null>(null);
+  const [selectedOrderForDue, setSelectedOrderForDue] = useState<CollectDueOrder | null>(null);
   const [collectMode, setCollectMode] = useState<"partial" | "full">("partial");
   const [isCollectDueOpen, setIsCollectDueOpen] = useState(false);
+
+  const fetchData = useCallback(async () => {
+    setLoading(true);
+    try {
+      const { data: ordersData } = await supabase.from("orders").select("*").order("created_at", { ascending: false });
+
+      if (ordersData && ordersData.length > 0) {
+        const orderIds = ordersData.map((o) => o.id);
+        const { data: itemsData } = await supabase
+          .from("order_items")
+          .select("order_id, quantity, products ( name )")
+          .in("order_id", orderIds);
+
+        const countMap: Record<string, number> = {};
+        const namesMap: Record<string, string[]> = {};
+        for (const item of itemsData || []) {
+          countMap[item.order_id] = (countMap[item.order_id] ?? 0) + (Number(item.quantity) || 0);
+          const prod = item.products as unknown as { name?: string } | null;
+          if (prod?.name) (namesMap[item.order_id] ||= []).push(prod.name);
+        }
+
+        // Exclude legacy ৳0 customer-seed rows that have 0 items
+        const enriched = (ordersData as SaleOrder[])
+          .map((o) => ({
+            ...o,
+            status: o.status ?? "Completed",
+            item_count: countMap[o.id] ?? 0,
+            product_names: (namesMap[o.id] || []).join(" "),
+          }))
+          .filter((o) => o.item_count > 0 || getOrderTotal(o) > 0 || Number(o.subtotal || 0) > 0);
+
+        setSalesOrders(enriched);
+      } else {
+        setSalesOrders([]);
+      }
+
+      const { data: returnsData } = await supabase.from("sales_returns").select("*").order("created_at", { ascending: false });
+      if (returnsData) setSalesReturns(returnsData as SalesReturn[]);
+
+      const { data: purchasesData } = await supabase.from("purchase_orders").select("*").order("created_at", { ascending: false });
+      if (purchasesData) {
+        // Ignore orphan purchase rows from deleted products (product_id === null) or 0-qty rows
+        setPurchaseOrders(
+          (purchasesData as PurchaseOrder[]).filter((po) => po.product_id !== null && (Number(po.quantity) || 0) > 0)
+        );
+      }
+      setDetails({});
+    } catch (err) {
+      console.error("Failed to fetch history:", err);
+    } finally {
+      setLoading(false);
+    }
+  }, [supabase]);
+
+  useEffect(() => {
+    const id = setTimeout(() => void fetchData(), 0);
+    return () => clearTimeout(id);
+  }, [fetchData]);
 
   const handleConfirmDeleteSale = async () => {
     if (!orderToDelete || isDeletingOrder) return;
     setIsDeletingOrder(true);
     try {
-      const res = await fetch(`/api/sales/${encodeURIComponent(orderToDelete.id)}`, {
-        method: "DELETE",
-      });
+      const res = await fetch(`/api/sales/${encodeURIComponent(orderToDelete.id)}`, { method: "DELETE" });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data.error || t("deleteSale.failed"));
-      }
+      if (!res.ok) throw new Error(data.error || t("deleteSale.failed"));
       setSalesOrders((prev) => prev.filter((o) => o.id !== orderToDelete.id));
       setOrderToDelete(null);
       setDeleteToast({ type: "success", text: t("deleteSale.success") });
@@ -255,10 +240,7 @@ export default function HistoryPage() {
     }
   };
 
-  const handleOpenCollectDue = (
-    order: SaleOrder,
-    mode: "partial" | "full" = "partial"
-  ) => {
+  const handleOpenCollectDue = (order: SaleOrder, mode: "partial" | "full" = "partial") => {
     setSelectedOrderForDue({
       id: order.id,
       created_at: order.created_at,
@@ -274,103 +256,6 @@ export default function HistoryPage() {
     setIsCollectDueOpen(true);
   };
 
-  const fetchData = useCallback(async () => {
-    setLoading(true);
-    try {
-      const { data: ordersData } = await supabase
-        .from("orders")
-        .select("*")
-        .order("created_at", { ascending: false });
-
-      if (ordersData && ordersData.length > 0) {
-        const orderIds = ordersData.map((o) => o.id);
-        const { data: itemsData } = await supabase
-          .from("order_items")
-          .select("order_id, quantity")
-          .in("order_id", orderIds);
-
-        const countMap: Record<string, number> = {};
-        for (const item of itemsData || []) {
-          countMap[item.order_id] =
-            (countMap[item.order_id] ?? 0) + (Number(item.quantity) || 0);
-        }
-
-        // Exclude legacy ৳0 customer-seed rows that have 0 items
-        const enriched = (ordersData as SaleOrder[])
-          .map((o) => ({
-            ...o,
-            status: o.status ?? "Completed",
-            item_count: countMap[o.id] ?? 0,
-          }))
-          .filter(
-            (o) =>
-              o.item_count > 0 ||
-              getOrderTotal(o) > 0 ||
-              Number(o.subtotal || 0) > 0
-          );
-
-        setSalesOrders(enriched);
-      } else {
-        setSalesOrders([]);
-      }
-
-      const { data: returnsData } = await supabase
-        .from("sales_returns")
-        .select("*")
-        .order("created_at", { ascending: false });
-
-      if (returnsData) {
-        setSalesReturns(returnsData as SalesReturn[]);
-      }
-
-      const { data: purchasesData } = await supabase
-        .from("purchase_orders")
-        .select("*")
-        .order("created_at", { ascending: false });
-
-      if (purchasesData) {
-        // Ignore orphan purchase rows from deleted products (product_id === null) or 0-qty rows
-        const validPurchases = (purchasesData as PurchaseOrder[]).filter(
-          (po) => po.product_id !== null && (Number(po.quantity) || 0) > 0
-        );
-        setPurchaseOrders(validPurchases);
-      }
-    } catch (err) {
-      console.error("Failed to fetch history:", err);
-    } finally {
-      setLoading(false);
-    }
-  }, [supabase]);
-
-  useEffect(() => {
-    fetchData();
-  }, [fetchData]);
-
-  const matchesDatePeriod = useCallback(
-    (iso: string) => {
-      if (datePeriod === "All Time") return true;
-      const d = new Date(iso);
-      const now = new Date();
-      if (datePeriod === "Today") {
-        return (
-          d.getFullYear() === now.getFullYear() &&
-          d.getMonth() === now.getMonth() &&
-          d.getDate() === now.getDate()
-        );
-      }
-      if (datePeriod === "This Week") {
-        const start = new Date();
-        start.setDate(now.getDate() - 6);
-        start.setHours(0, 0, 0, 0);
-        return d >= start;
-      }
-      return (
-        d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth()
-      );
-    },
-    [datePeriod]
-  );
-
   const handleOpenReceipt = async (order: SaleOrder) => {
     setLoadingReceiptId(order.id);
     try {
@@ -379,52 +264,35 @@ export default function HistoryPage() {
         .select("quantity, price, line_total, variant_label, products ( name )")
         .eq("order_id", order.id);
 
-      const mappedItems = (orderItems || []).map(
-        (oi: Record<string, unknown>) => {
-          const prod = oi.products as { name?: string } | null;
-          const qty = Number(oi.quantity) || 1;
-          const unitPrice = Number(oi.price) || 0;
-          const lineTotal =
-            oi.line_total !== undefined &&
-            oi.line_total !== null &&
-            Number(oi.line_total) > 0
-              ? Number(oi.line_total)
-              : calculateLineTotal(unitPrice, qty);
-          return {
-            name: prod?.name || "Product",
-            variant_label: oi.variant_label ? String(oi.variant_label) : null,
-            quantity: qty,
-            unit_price: unitPrice,
-            line_total: lineTotal,
-          };
-        }
-      );
+      const mappedItems = (orderItems || []).map((oi: Record<string, unknown>) => {
+        const prod = oi.products as { name?: string } | null;
+        const qty = Number(oi.quantity) || 1;
+        const unitPrice = Number(oi.price) || 0;
+        const lineTotal =
+          oi.line_total !== undefined && oi.line_total !== null && Number(oi.line_total) > 0
+            ? Number(oi.line_total)
+            : calculateLineTotal(unitPrice, qty);
+        return {
+          name: prod?.name || "Product",
+          variant_label: oi.variant_label ? String(oi.variant_label) : null,
+          quantity: qty,
+          unit_price: unitPrice,
+          line_total: lineTotal,
+        };
+      });
 
-      const computedSubtotal = roundMoney(
-        mappedItems.reduce((s, it) => s + (it.line_total || 0), 0)
-      );
-      const subtotal =
-        Number(order.subtotal) > 0 ? Number(order.subtotal) : computedSubtotal;
+      const computedSubtotal = roundMoney(mappedItems.reduce((s, it) => s + (it.line_total || 0), 0));
+      const subtotal = Number(order.subtotal) > 0 ? Number(order.subtotal) : computedSubtotal;
       const discountAmount = getOrderDiscount(order);
       const grandTotal = getOrderTotal(order);
-      const paidAmount =
-        order.paid_amount !== undefined && order.paid_amount !== null
-          ? Number(order.paid_amount)
-          : grandTotal;
+      const paidAmount = order.paid_amount !== undefined && order.paid_amount !== null ? Number(order.paid_amount) : grandTotal;
       const amountReceived =
-        order.amount_received !== undefined &&
-        order.amount_received !== null &&
-        Number(order.amount_received) > 0
+        order.amount_received !== undefined && order.amount_received !== null && Number(order.amount_received) > 0
           ? Number(order.amount_received)
           : paidAmount;
-      const change = Number(order.change) || 0;
-      const dueAmount = Number(order.due_amount) || 0;
       const paymentStatus: PaymentStatus =
-        order.payment_status === "Partial" || order.payment_status === "Unpaid"
-          ? order.payment_status
-          : "Paid";
-      const discountType: DiscountType =
-        order.discount_type === "percentage" ? "percentage" : "fixed";
+        order.payment_status === "Partial" || order.payment_status === "Unpaid" ? order.payment_status : "Paid";
+      const discountType: DiscountType = order.discount_type === "percentage" ? "percentage" : "fixed";
 
       setReceiptOrder({
         id: order.id,
@@ -439,8 +307,8 @@ export default function HistoryPage() {
         grand_total: grandTotal,
         amount_received: amountReceived,
         paid_amount: paidAmount,
-        change,
-        due_amount: dueAmount,
+        change: Number(order.change) || 0,
+        due_amount: Number(order.due_amount) || 0,
         payment_status: paymentStatus,
         items: mappedItems,
       });
@@ -449,28 +317,69 @@ export default function HistoryPage() {
     }
   };
 
+  /** Loads the line items of one sale the first time its row is opened. */
+  const toggleExpand = async (order: SaleOrder) => {
+    if (expanded === order.id) {
+      setExpanded(null);
+      return;
+    }
+    setExpanded(order.id);
+    if (details[order.id]) return;
+    setDetails((prev) => ({ ...prev, [order.id]: "loading" }));
+    const { data } = await supabase
+      .from("order_items")
+      .select("quantity, price, line_total, net_amount, unit_cost_price, variant_label, products ( name, unit )")
+      .eq("order_id", order.id);
+    const items: DetailItem[] = (data || []).map((oi: Record<string, unknown>) => {
+      const prod = oi.products as { name?: string; unit?: string | null } | null;
+      const qty = Number(oi.quantity) || 0;
+      const price = Number(oi.price) || 0;
+      const net = Number(oi.net_amount);
+      const line = Number(oi.line_total);
+      const revenue = Number.isFinite(net) && net > 0 ? net : Number.isFinite(line) && line > 0 ? line : calculateLineTotal(price, qty);
+      return {
+        name: prod?.name || "Product",
+        sub: oi.variant_label ? String(oi.variant_label) : prod?.unit || "",
+        qty,
+        unitPrice: price,
+        cost: roundMoney((Number(oi.unit_cost_price) || 0) * qty),
+        revenue: roundMoney(revenue),
+      };
+    });
+    setDetails((prev) => ({ ...prev, [order.id]: items }));
+  };
+
+  const matchesDatePeriod = useCallback(
+    (iso: string) => {
+      if (datePeriod === "All Time") return true;
+      const d = new Date(iso);
+      const now = new Date();
+      if (datePeriod === "Today") {
+        return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+      }
+      if (datePeriod === "This Week") {
+        const start = new Date();
+        start.setDate(now.getDate() - 6);
+        start.setHours(0, 0, 0, 0);
+        return d >= start;
+      }
+      return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth();
+    },
+    [datePeriod]
+  );
+
   const completedSales = useMemo(
-    () =>
-      salesOrders.filter(
-        (o) =>
-          (o.status ?? "Completed").toLowerCase() !== "refunded" &&
-          matchesDatePeriod(o.created_at)
-      ),
+    () => salesOrders.filter((o) => (o.status ?? "Completed").toLowerCase() !== "refunded" && matchesDatePeriod(o.created_at)),
     [salesOrders, matchesDatePeriod]
   );
 
   const refundedOrders = useMemo(
-    () =>
-      salesOrders.filter(
-        (o) =>
-          (o.status ?? "").toLowerCase() === "refunded" &&
-          matchesDatePeriod(o.created_at)
-      ),
+    () => salesOrders.filter((o) => (o.status ?? "").toLowerCase() === "refunded" && matchesDatePeriod(o.created_at)),
     [salesOrders, matchesDatePeriod]
   );
 
-  const allReturns: SalesReturn[] = useMemo(() => {
-    const base =
+  const allReturns: SalesReturn[] = useMemo(
+    () =>
       salesReturns.length > 0
         ? salesReturns.filter((r) => matchesDatePeriod(r.created_at))
         : refundedOrders.map((o) => ({
@@ -483,174 +392,86 @@ export default function HistoryPage() {
             reason: "",
             item_count: o.item_count,
             restocked: false,
-          }));
-    return base;
-  }, [salesReturns, refundedOrders, matchesDatePeriod]);
-
-  const dateFilteredPurchases = useMemo(
-    () => purchaseOrders.filter((p) => matchesDatePeriod(p.created_at)),
-    [purchaseOrders, matchesDatePeriod]
+          })),
+    [salesReturns, refundedOrders, matchesDatePeriod]
   );
 
-  const totalSalesAmount = useMemo(
-    () =>
-      roundMoney(
-        completedSales.reduce((a, o) => a + getOrderTotal(o), 0)
-      ),
-    [completedSales]
-  );
+  const dateFilteredPurchases = useMemo(() => purchaseOrders.filter((p) => matchesDatePeriod(p.created_at)), [purchaseOrders, matchesDatePeriod]);
 
+  const totalSalesAmount = useMemo(() => roundMoney(completedSales.reduce((a, o) => a + getOrderTotal(o), 0)), [completedSales]);
   const totalPurchasesAmount = useMemo(
-    () =>
-      roundMoney(
-        dateFilteredPurchases.reduce((a, o) => a + (Number(o.total_cost) || 0), 0)
-      ),
+    () => roundMoney(dateFilteredPurchases.reduce((a, o) => a + (Number(o.total_cost) || 0), 0)),
     [dateFilteredPurchases]
   );
+  const totalRefundsAmount = useMemo(() => roundMoney(allReturns.reduce((a, o) => a + (Number(o.refund_amount) || 0), 0)), [allReturns]);
+  const sellingDays = useMemo(() => new Set(completedSales.map((o) => localDay(o.created_at))).size, [completedSales]);
+  const dailyAverage = sellingDays > 0 ? roundMoney(totalSalesAmount / sellingDays) : 0;
 
-  const totalRefundsAmount = useMemo(
-    () =>
-      roundMoney(
-        allReturns.reduce((a, o) => a + (Number(o.refund_amount) || 0), 0)
-      ),
-    [allReturns]
+  const paymentMethods = useMemo(
+    () => Array.from(new Set(salesOrders.map((o) => (o.payment_method || "").trim()).filter(Boolean))).sort(),
+    [salesOrders]
   );
 
+  const q = search.toLowerCase().trim();
   const filteredSales = useMemo(
     () =>
-      completedSales
-        .filter((o) => {
-          const q = search.toLowerCase().trim();
-          const matchSearch =
-            !q ||
-            o.customer_name?.toLowerCase().includes(q) ||
-            o.customer_mobile?.toLowerCase().includes(q) ||
-            shortId(o.id).toLowerCase().includes(q);
-          const matchPayment =
-            paymentFilter === "All Payments" ||
-            o.payment_method
-              ?.toLowerCase()
-              .includes(paymentFilter.toLowerCase());
-          return matchSearch && matchPayment;
-        })
-        .sort((a, b) => {
-          if (sortOrder === "newest")
-            return (
-              new Date(b.created_at).getTime() -
-              new Date(a.created_at).getTime()
-            );
-          if (sortOrder === "oldest")
-            return (
-              new Date(a.created_at).getTime() -
-              new Date(b.created_at).getTime()
-            );
-          if (sortOrder === "highest") return getOrderTotal(b) - getOrderTotal(a);
-          return getOrderTotal(a) - getOrderTotal(b);
-        }),
-    [completedSales, search, paymentFilter, sortOrder]
+      completedSales.filter((o) => {
+        const matchSearch =
+          !q ||
+          o.customer_name?.toLowerCase().includes(q) ||
+          o.customer_mobile?.toLowerCase().includes(q) ||
+          shortId(o.id).toLowerCase().includes(q) ||
+          o.product_names.toLowerCase().includes(q);
+        const matchPayment = paymentFilter === "All Payments" || o.payment_method?.toLowerCase() === paymentFilter.toLowerCase();
+        return matchSearch && matchPayment;
+      }),
+    [completedSales, q, paymentFilter]
   );
 
   const filteredReturns = useMemo(
     () =>
-      allReturns
-        .filter((o) => {
-          const q = search.toLowerCase().trim();
-          return (
-            !q ||
-            o.customer_name?.toLowerCase().includes(q) ||
-            shortId(o.id).toLowerCase().includes(q)
-          );
-        })
-        .sort((a, b) => {
-          if (sortOrder === "newest")
-            return (
-              new Date(b.created_at).getTime() -
-              new Date(a.created_at).getTime()
-            );
-          if (sortOrder === "oldest")
-            return (
-              new Date(a.created_at).getTime() -
-              new Date(b.created_at).getTime()
-            );
-          if (sortOrder === "highest")
-            return b.refund_amount - a.refund_amount;
-          return a.refund_amount - b.refund_amount;
-        }),
-    [allReturns, search, sortOrder]
+      allReturns.filter(
+        (o) =>
+          (!q || o.customer_name?.toLowerCase().includes(q) || shortId(o.id).toLowerCase().includes(q)) &&
+          (paymentFilter === "All Payments" || o.refund_method?.toLowerCase() === paymentFilter.toLowerCase())
+      ),
+    [allReturns, q, paymentFilter]
   );
 
   const filteredPurchases = useMemo(
     () =>
-      dateFilteredPurchases
-        .filter((o) => {
-          const q = search.toLowerCase().trim();
-          return (
-            !q ||
+      dateFilteredPurchases.filter(
+        (o) =>
+          (!q ||
             o.supplier_name?.toLowerCase().includes(q) ||
             o.product_name?.toLowerCase().includes(q) ||
-            shortId(o.id).toLowerCase().includes(q)
-          );
-        })
-        .sort((a, b) => {
-          if (sortOrder === "newest")
-            return (
-              new Date(b.created_at).getTime() -
-              new Date(a.created_at).getTime()
-            );
-          if (sortOrder === "oldest")
-            return (
-              new Date(a.created_at).getTime() -
-              new Date(b.created_at).getTime()
-            );
-          if (sortOrder === "highest") return b.total_cost - a.total_cost;
-          return a.total_cost - b.total_cost;
-        }),
-    [dateFilteredPurchases, search, sortOrder]
+            shortId(o.id).toLowerCase().includes(q)) &&
+          (paymentFilter === "All Payments" || o.payment_method?.toLowerCase() === paymentFilter.toLowerCase())
+      ),
+    [dateFilteredPurchases, q, paymentFilter]
   );
 
-  const activeData =
-    activeTab === "sales"
-      ? filteredSales
-      : activeTab === "returns"
-      ? filteredReturns
-      : filteredPurchases;
-  const totalPages = Math.max(1, Math.ceil(activeData.length / ITEMS_PER_PAGE));
-  const paginatedSales = filteredSales.slice(
-    (currentPage - 1) * ITEMS_PER_PAGE,
-    currentPage * ITEMS_PER_PAGE
-  );
-  const paginatedReturns = filteredReturns.slice(
-    (currentPage - 1) * ITEMS_PER_PAGE,
-    currentPage * ITEMS_PER_PAGE
-  );
-  const paginatedPurchases = filteredPurchases.slice(
-    (currentPage - 1) * ITEMS_PER_PAGE,
-    currentPage * ITEMS_PER_PAGE
-  );
+  const activeList: Array<{ id: string; created_at: string }> =
+    activeTab === "sales" ? filteredSales : activeTab === "returns" ? filteredReturns : filteredPurchases;
+  const shown = activeList.slice(0, visible);
 
-  const handleTabChange = (tab: "sales" | "returns" | "purchase") => {
+  const resetPaging = () => {
+    setVisible(PAGE_SIZE);
+    setExpanded(null);
+  };
+
+  const handleTabChange = (tab: Tab) => {
     setActiveTab(tab);
-    setCurrentPage(1);
     setSearch("");
     setPaymentFilter("All Payments");
+    resetPaging();
   };
 
   const handleExportCSV = () => {
     let rows: string[][] = [];
     if (activeTab === "sales") {
       rows = [
-        [
-          "Order ID",
-          "Date",
-          "Customer",
-          "Phone",
-          "Items",
-          "Discount (BDT)",
-          "Grand Total (BDT)",
-          "Due (BDT)",
-          "Payment Method",
-          "Payment Status",
-        ],
+        ["Order ID", "Date", "Customer", "Phone", "Items", "Discount (BDT)", "Grand Total (BDT)", "Due (BDT)", "Payment Method", "Payment Status"],
         ...filteredSales.map((o) => [
           shortId(o.id),
           new Date(o.created_at).toISOString(),
@@ -690,7 +511,6 @@ export default function HistoryPage() {
         ]),
       ];
     }
-
     const csv = rows.map((r) => r.join(",")).join("\n");
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
@@ -701,757 +521,463 @@ export default function HistoryPage() {
     URL.revokeObjectURL(url);
   };
 
-  return (
-    <div className="flex-1 h-full overflow-y-auto bg-[#faf9f6] p-4 sm:p-6 lg:p-8 no-scrollbar">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-black text-gray-900">
-            Order History
-          </h1>
-          <p className="text-xs sm:text-sm text-gray-500 font-medium mt-0.5">
-            Sales receipts, returns, and stock purchases
+  /* ── helpers for rendering ── */
+  const todayKey = localDay(new Date().toISOString());
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  const yesterdayKey = localDay(yesterday.toISOString());
+
+  const dayLabel = (iso: string) => {
+    const key = localDay(iso);
+    const d = new Date(iso);
+    const sameYear = d.getFullYear() === new Date().getFullYear();
+    const pretty = d
+      .toLocaleDateString("en-GB", { weekday: "short", day: "2-digit", month: "short", ...(sameYear ? {} : { year: "numeric" }) })
+      .replace(/,/g, "")
+      .replace(/^(\w+)\s/, "$1, ");
+    const prefix = key === todayKey ? tt("orders.today") : key === yesterdayKey ? tt("orders.yesterday") : "";
+    return (prefix ? `${prefix} · ${pretty}` : pretty).toUpperCase();
+  };
+
+  const groups = useMemo(() => {
+    const out: Array<{ key: string; label: string; rows: typeof shown }> = [];
+    for (const row of shown) {
+      const key = localDay(row.created_at);
+      const last = out[out.length - 1];
+      if (last && last.key === key) last.rows.push(row);
+      else out.push({ key, label: "", rows: [row] });
+    }
+    return out;
+  }, [shown]);
+
+  const itemsLabel = (n: number) => (n === 1 ? tt("orders.itemOne") : tt("orders.items", { count: n }));
+
+  const statusOf = (o: SaleOrder) => {
+    const due = Number(o.due_amount) || 0;
+    if (o.payment_status === "Unpaid") return { dot: "bg-red-500", text: tt("orders.unpaid"), cls: "text-red-700", due };
+    if (o.payment_status === "Partial" || due > 0) return { dot: "bg-amber-500", text: tt("orders.partial"), cls: "text-amber-700", due };
+    return { dot: "bg-emerald-500", text: tt("orders.paid"), cls: "text-[#2f7d4f]", due };
+  };
+
+  const periodLabel = { "All Time": tt("orders.allTime"), Today: tt("orders.today"), "This Week": tt("orders.thisWeek"), "This Month": tt("orders.thisMonth") }[datePeriod];
+  const what = activeTab === "sales" ? tt("orders.whatSales") : activeTab === "returns" ? tt("orders.whatReturns") : tt("orders.whatPurchases");
+  const left = activeList.length - shown.length;
+
+  const SaleDetail = ({ order }: { order: SaleOrder }) => {
+    const items = details[order.id];
+    const st = statusOf(order);
+    const total = getOrderTotal(order);
+    const costSum = Array.isArray(items) ? roundMoney(items.reduce((a, i) => a + i.cost, 0)) : 0;
+    const profit = roundMoney(total - costSum);
+    const discount = getOrderDiscount(order);
+
+    const dueButtons = st.due > 0 && (
+      <div className="flex gap-2">
+        <button type="button" onClick={() => handleOpenCollectDue(order, "partial")} className="h-9 px-3 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold inline-flex items-center gap-1">
+          <Clock className="w-3.5 h-3.5" />
+          {tt("orders.collectPartial")}
+        </button>
+        <button type="button" onClick={() => handleOpenCollectDue(order, "full")} className="h-9 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1">
+          <CheckCircle2 className="w-3.5 h-3.5" />
+          {tt("orders.collectFull")}
+        </button>
+      </div>
+    );
+
+    if (items === "loading" || !items) {
+      return (
+        <div className="px-4 py-4 text-xs text-gray-500 flex items-center gap-2">
+          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+          {tt("orders.loadingItems")}
+        </div>
+      );
+    }
+
+    return (
+      <>
+        {/* Desktop detail table */}
+        <div className="hidden md:block mx-3 mb-3 rounded-xl bg-white border border-[#ebe7e0] overflow-hidden">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="text-[11px] font-bold text-gray-500 border-b border-[#f1efea]">
+                <th className="text-left px-4 py-2.5">{tt("orders.product")}</th>
+                <th className="text-right px-3 py-2.5">{tt("orders.qty")}</th>
+                <th className="text-right px-3 py-2.5">{tt("orders.unitPrice")}</th>
+                {isOwner && <th className="text-right px-3 py-2.5">{tt("orders.cost")}</th>}
+                {isOwner && <th className="text-right px-3 py-2.5">{tt("orders.profit")}</th>}
+                <th className="text-right px-4 py-2.5">{tt("orders.revenue")}</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#f1efea]">
+              {items.map((it, i) => (
+                <tr key={i}>
+                  <td className="px-4 py-3">
+                    <div className="flex items-center gap-2.5">
+                      <span className="w-8 h-8 rounded-lg bg-[#f1efea] flex items-center justify-center shrink-0">
+                        <Package className="w-4 h-4 text-gray-500" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="font-bold text-gray-900 truncate">{it.name}</p>
+                        {it.sub && <p className="text-[11px] text-gray-500">{tt("orders.perUnit", { unit: it.sub })}</p>}
+                      </div>
+                    </div>
+                  </td>
+                  <td className="px-3 py-3 text-right font-semibold tabular-nums">{it.qty}</td>
+                  <td className="px-3 py-3 text-right tabular-nums">{taka(it.unitPrice)}</td>
+                  {isOwner && <td className="px-3 py-3 text-right tabular-nums text-gray-700">{taka(it.cost)}</td>}
+                  {isOwner && <td className={`px-3 py-3 text-right tabular-nums font-semibold ${it.revenue - it.cost < 0 ? "text-red-700" : "text-[#2f7d4f]"}`}>{taka(roundMoney(it.revenue - it.cost))}</td>}
+                  <td className="px-4 py-3 text-right tabular-nums font-semibold">{taka(it.revenue)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-t border-[#f1efea] text-xs text-gray-600">
+            <div>{dueButtons}</div>
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+              <span>{tt("orders.discount")} <b className="text-gray-900 tabular-nums">−{taka(discount)}</b></span>
+              {isOwner && <span>{tt("orders.cost")} <b className="text-gray-900 tabular-nums">{taka(costSum)}</b></span>}
+              {isOwner && <span>{tt("orders.profit")} <b className={`tabular-nums ${profit < 0 ? "text-red-700" : "text-[#2f7d4f]"}`}>{taka(profit)}</b></span>}
+              <span>{tt("orders.total")} <b className="text-gray-900 tabular-nums">{taka(total)}</b></span>
+            </div>
+          </div>
+        </div>
+
+        {/* Mobile detail card */}
+        <div className="md:hidden mx-3 mb-3 space-y-3">
+          <div className="rounded-xl bg-white border border-[#ebe7e0] p-3.5 space-y-3">
+            {items.map((it, i) => (
+              <div key={i} className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-gray-900 truncate">{it.name}</p>
+                  <p className="text-[11px] text-gray-500 tabular-nums">{it.qty} × {taka(it.unitPrice)}</p>
+                </div>
+                <div className="text-right">
+                  <p className="text-sm font-bold tabular-nums">{taka(it.revenue)}</p>
+                  {isOwner && <p className="text-[11px] text-[#2f7d4f] tabular-nums">{tt("orders.profit").toLowerCase()} {taka(roundMoney(it.revenue - it.cost))}</p>}
+                </div>
+              </div>
+            ))}
+            <div className="border-t border-[#f1efea] pt-3 space-y-2 text-xs">
+              <div className="flex justify-between"><span className="text-gray-600">{tt("orders.discount")}</span><span className="tabular-nums">−{taka(discount)}</span></div>
+              {isOwner && <div className="flex justify-between"><span className="text-gray-600">{tt("orders.cost")}</span><span className="tabular-nums">{taka(costSum)}</span></div>}
+              {isOwner && <div className="flex justify-between"><span className="text-gray-600">{tt("orders.profit")}</span><span className={`tabular-nums font-semibold ${profit < 0 ? "text-red-700" : "text-[#2f7d4f]"}`}>{taka(profit)}</span></div>}
+            </div>
+          </div>
+          {dueButtons}
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs text-gray-600 truncate">{order.customer_name || tt("orders.walkIn")} · {order.payment_method || "Cash"}</span>
+            <div className="flex items-center gap-2 shrink-0">
+              <button type="button" onClick={() => handleOpenReceipt(order)} disabled={loadingReceiptId === order.id} className="h-9 px-3 rounded-lg bg-white border border-[#ebe7e0] text-xs font-bold inline-flex items-center gap-1.5">
+                {loadingReceiptId === order.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ReceiptText className="w-3.5 h-3.5" />}
+                {tt("orders.receipt")}
+              </button>
+              <button type="button" aria-label={tt("orders.delete")} onClick={() => setOrderToDelete(order)} className="h-9 w-9 rounded-lg bg-white border border-[#ebe7e0] text-red-600 flex items-center justify-center">
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        </div>
+      </>
+    );
+  };
+
+  const SaleRow = ({ order }: { order: SaleOrder }) => {
+    const open = expanded === order.id;
+    const st = statusOf(order);
+    const name = order.customer_name && order.customer_name.toLowerCase() !== "walk-in customer" ? order.customer_name : tt("orders.walkIn");
+    return (
+      <div className={`rounded-xl ${open ? "bg-[#fbeae2]" : "hover:bg-[#faf8f5]"} transition-colors`}>
+        {/* Desktop row */}
+        <div className="hidden md:grid grid-cols-[28px_150px_90px_minmax(0,1fr)_auto_auto] items-center gap-3 px-3 py-3 cursor-pointer" onClick={() => toggleExpand(order)}>
+          <span className="text-gray-500">{open ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}</span>
+          <div>
+            <p className="font-mono text-[13px] font-bold text-gray-900">{shortId(order.id)}</p>
+            <p className="text-[11px] text-gray-500">{formatTime(order.created_at)}</p>
+          </div>
+          <span className="text-sm text-gray-700">{itemsLabel(order.item_count)}</span>
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Avatar name={name} />
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-gray-900 truncate">{name}</p>
+              <p className={`text-[11px] ${st.cls} flex items-center gap-1`}>
+                <span className={`w-1.5 h-1.5 rounded-full ${st.dot}`} />
+                {st.text}
+                {st.due > 0 ? ` · ${tt("orders.due", { amount: taka(st.due) })}` : ""} · <span className="text-gray-500">{order.payment_method || "Cash"}</span>
+              </p>
+            </div>
+          </div>
+          <span className="font-display text-base font-bold tabular-nums text-gray-900 text-right">{taka(getOrderTotal(order))}</span>
+          <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+            <button type="button" title={tt("orders.receipt")} aria-label={tt("orders.receipt")} onClick={() => handleOpenReceipt(order)} disabled={loadingReceiptId === order.id} className="w-8 h-8 rounded-lg flex items-center justify-center text-gray-600 hover:bg-white">
+              {loadingReceiptId === order.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <ReceiptText className="w-4 h-4" />}
+            </button>
+            <button type="button" title={tt("orders.delete")} aria-label={tt("orders.delete")} onClick={() => setOrderToDelete(order)} className="w-8 h-8 rounded-lg flex items-center justify-center text-red-600 hover:bg-white">
+              <Trash2 className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Mobile row */}
+        <button type="button" onClick={() => toggleExpand(order)} className="md:hidden w-full flex items-center gap-3 px-3 py-3 text-left">
+          <div className="flex-1 min-w-0">
+            <p className="font-mono text-[13px] font-bold text-gray-900">{shortId(order.id)}</p>
+            <p className="text-[11px] text-gray-500">{formatTime(order.created_at)} · {itemsLabel(order.item_count)}</p>
+          </div>
+          <div className="text-right">
+            <p className="font-display text-base font-bold tabular-nums">{taka(getOrderTotal(order))}</p>
+            <p className={`text-[11px] font-semibold ${st.cls}`}>{st.due > 0 ? tt("orders.due", { amount: taka(st.due) }) : st.text}</p>
+          </div>
+          <ChevronDown className={`w-4 h-4 text-gray-400 transition-transform ${open ? "rotate-180" : ""}`} />
+        </button>
+
+        {open && <SaleDetail order={order} />}
+      </div>
+    );
+  };
+
+  const ReturnRow = ({ r }: { r: SalesReturn }) => (
+    <div className="flex items-center gap-3 px-3 py-3 rounded-xl hover:bg-[#faf8f5]">
+      <div className="w-[140px] md:w-[150px] shrink-0">
+        <p className="font-mono text-[13px] font-bold text-gray-900">{shortId(r.id)}</p>
+        <p className="text-[11px] text-gray-500">{formatTime(r.created_at)} <span className="md:hidden">· {itemsLabel(r.item_count)}</span></p>
+      </div>
+      <span className="hidden md:block w-[90px] text-sm text-gray-700">{itemsLabel(r.item_count)}</span>
+      <div className="hidden md:flex items-center gap-2.5 flex-1 min-w-0">
+        <Avatar name={r.customer_name || "W"} />
+        <div className="min-w-0">
+          <p className="text-sm font-semibold text-gray-900 truncate">{r.customer_name || tt("orders.walkIn")}</p>
+          <p className="text-[11px] text-gray-500">
+            {tt("orders.refundTo", { method: r.refund_method || "Cash" })} · {r.restocked ? tt("orders.restocked") : tt("orders.notRestocked")}
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={fetchData}
-            className="min-h-[44px] flex items-center gap-2 bg-white border border-gray-200 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold text-gray-700 hover:bg-gray-50 transition-colors"
-          >
-            <RefreshCw
-              className={`w-4 h-4 text-gray-400 ${
-                loading ? "animate-spin" : ""
-              }`}
-            />
-            <span>Refresh</span>
-          </button>
-
-          <div className="relative">
-            <select
-              value={datePeriod}
-              onChange={(e) => {
-                setDatePeriod(e.target.value as DatePeriod);
-                setCurrentPage(1);
-              }}
-              className="min-h-[44px] appearance-none bg-white border border-gray-200 pl-3.5 pr-9 py-2 rounded-xl text-xs sm:text-sm font-semibold text-gray-800 focus:outline-none cursor-pointer"
-            >
-              <option value="All Time">All Time</option>
-              <option value="Today">Today</option>
-              <option value="This Week">This Week</option>
-              <option value="This Month">This Month</option>
-            </select>
-            <ChevronDown className="w-4 h-4 text-gray-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-          </div>
-
-          <button
-            type="button"
-            onClick={handleExportCSV}
-            disabled={activeData.length === 0}
-            className="min-h-[44px] flex items-center gap-2 bg-black px-4 py-2 rounded-xl text-xs sm:text-sm font-bold text-white hover:bg-gray-800 transition-colors disabled:opacity-40"
-          >
-            <Download className="w-4 h-4" />
-            <span>Export</span>
-          </button>
-        </div>
       </div>
+      <span className="ml-auto font-display text-base font-bold tabular-nums text-red-700">−{taka(Number(r.refund_amount) || 0)}</span>
+    </div>
+  );
 
-      {/* Summary Cards */}
-      {role !== "salesman" && (
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4 mb-6">
-          <button
-            type="button"
-            onClick={() => handleTabChange("sales")}
-            className={`text-left p-4 sm:p-5 rounded-2xl border transition-all ${
-              activeTab === "sales"
-                ? "bg-gray-900 border-gray-900 text-white shadow-md"
-                : "bg-white border-gray-200/80 hover:border-gray-300"
-            }`}
-          >
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-gray-400">
-                Total Sales Revenue
-              </span>
-              <ShoppingCart className="w-4 h-4 text-gray-400" />
-            </div>
-            <div
-              className={`text-2xl sm:text-3xl font-black ${
-                activeTab === "sales" ? "text-white" : "text-gray-900"
-              }`}
-            >
-              {loading ? "—" : `৳${formatBDT(totalSalesAmount)}`}
-            </div>
-            <div className="text-xs font-medium text-gray-400 mt-1">
-              {completedSales.length} completed orders
-            </div>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleTabChange("returns")}
-            className={`text-left p-4 sm:p-5 rounded-2xl border transition-all ${
-              activeTab === "returns"
-                ? "bg-gray-900 border-gray-900 text-white shadow-md"
-                : "bg-white border-gray-200/80 hover:border-gray-300"
-            }`}
-          >
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-gray-400">
-                Total Refunds
-              </span>
-              <RotateCcw className="w-4 h-4 text-gray-400" />
-            </div>
-            <div
-              className={`text-2xl sm:text-3xl font-black ${
-                activeTab === "returns" ? "text-white" : "text-gray-900"
-              }`}
-            >
-              {loading ? "—" : `৳${formatBDT(totalRefundsAmount)}`}
-            </div>
-            <div className="text-xs font-medium text-gray-400 mt-1">
-              {allReturns.length} refunded orders
-            </div>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleTabChange("purchase")}
-            className={`text-left p-4 sm:p-5 rounded-2xl border transition-all ${
-              activeTab === "purchase"
-                ? "bg-gray-900 border-gray-900 text-white shadow-md"
-                : "bg-white border-gray-200/80 hover:border-gray-300"
-            }`}
-          >
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-gray-400">
-                Total Purchase Cost
-              </span>
-              <Package className="w-4 h-4 text-gray-400" />
-            </div>
-            <div
-              className={`text-2xl sm:text-3xl font-black ${
-                activeTab === "purchase" ? "text-white" : "text-gray-900"
-              }`}
-            >
-              {loading ? "—" : `৳${formatBDT(totalPurchasesAmount)}`}
-            </div>
-            <div className="text-xs font-medium text-gray-400 mt-1">
-              {dateFilteredPurchases.length} purchase batches
-            </div>
-          </button>
+  const PurchaseRow = ({ p }: { p: PurchaseOrder }) => {
+    const status = (p.status || "Received").toLowerCase();
+    const statusText = status === "pending" ? tt("orders.pending") : status === "cancelled" ? tt("orders.cancelled") : tt("orders.received");
+    const supplier = p.supplier_name && p.supplier_name !== "Direct Intake" ? p.supplier_name : tt("orders.directIntake");
+    return (
+      <div className="flex items-center gap-3 px-3 py-3 rounded-xl hover:bg-[#faf8f5]">
+        <div className="w-[140px] md:w-[150px] shrink-0">
+          <p className="font-mono text-[13px] font-bold text-gray-900">{shortId(p.id)}</p>
+          <p className="text-[11px] text-gray-500">{formatTime(p.created_at)}</p>
         </div>
-      )}
+        <div className="flex-1 min-w-0">
+          <p className="text-sm font-semibold text-gray-900 truncate">{p.quantity} × {p.product_name}</p>
+          <p className="text-[11px] text-gray-500 truncate">
+            {supplier} · {p.payment_method || "Cash"} · {statusText}
+          </p>
+        </div>
+        <span className="font-display text-base font-bold tabular-nums text-gray-900">{taka(Number(p.total_cost) || 0)}</span>
+      </div>
+    );
+  };
 
-      {/* Main Card */}
-      <div className="bg-white rounded-2xl border border-gray-200/80 overflow-hidden">
-        {/* Tabs */}
-        <div className="flex items-center gap-5 border-b border-gray-100 px-4 sm:px-6 pt-4 overflow-x-auto no-scrollbar">
-          <button
-            type="button"
-            onClick={() => handleTabChange("sales")}
-            className={`min-h-[44px] pb-3 text-xs sm:text-sm font-bold border-b-2 whitespace-nowrap transition-colors ${
-              activeTab === "sales"
-                ? "border-gray-900 text-gray-900"
-                : "border-transparent text-gray-400 hover:text-gray-700"
-            }`}
-          >
-            Sales ({completedSales.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => handleTabChange("returns")}
-            className={`min-h-[44px] pb-3 text-xs sm:text-sm font-bold border-b-2 whitespace-nowrap transition-colors ${
-              activeTab === "returns"
-                ? "border-gray-900 text-gray-900"
-                : "border-transparent text-gray-400 hover:text-gray-700"
-            }`}
-          >
-            Returns ({allReturns.length})
-          </button>
-          {role !== "salesman" && (
+  const emptyText = activeTab === "sales" ? tt("orders.emptySales") : activeTab === "returns" ? tt("orders.emptyReturns") : tt("orders.emptyPurchases");
+
+  return (
+    <div className="flex-1 h-full overflow-y-auto bg-[#f6f4f0] no-scrollbar">
+      <div className="max-w-[1180px] mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-7 space-y-4 sm:space-y-5">
+        {/* Header */}
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h1 className="font-display text-[26px] sm:text-[30px] font-bold text-gray-900 leading-tight">{tt("orders.title")}</h1>
+            <p className="hidden sm:block text-[13px] text-gray-500 mt-0.5">{tt("orders.subtitle")}</p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button type="button" onClick={fetchData} title={tt("orders.refresh")} aria-label={tt("orders.refresh")} className="hidden sm:flex h-10 w-10 rounded-xl bg-white border border-[#ebe7e0] items-center justify-center text-gray-700 hover:bg-gray-50">
+              <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
+            </button>
             <button
               type="button"
-              onClick={() => handleTabChange("purchase")}
-              className={`min-h-[44px] pb-3 text-xs sm:text-sm font-bold border-b-2 whitespace-nowrap transition-colors ${
-                activeTab === "purchase"
-                  ? "border-gray-900 text-gray-900"
-                  : "border-transparent text-gray-400 hover:text-gray-700"
-              }`}
+              onClick={handleExportCSV}
+              disabled={activeList.length === 0}
+              aria-label={tt("orders.export")}
+              className="h-10 w-10 sm:w-auto sm:px-4 rounded-xl text-white text-sm font-bold inline-flex items-center justify-center gap-2 shadow-sm disabled:opacity-40"
+              style={{ background: ACCENT }}
             >
-              Purchases ({dateFilteredPurchases.length})
+              <Download className="w-4 h-4" />
+              <span className="hidden sm:inline">{tt("orders.export")}</span>
             </button>
-          )}
-        </div>
-
-        {/* Filters */}
-        <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 px-4 sm:px-6 py-4 border-b border-gray-100">
-          <div className="relative flex-1">
-            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => {
-                setSearch(e.target.value);
-                setCurrentPage(1);
-              }}
-              placeholder={
-                activeTab === "purchase"
-                  ? "Search supplier or product..."
-                  : "Search customer, phone, or order ID..."
-              }
-              className="w-full min-h-[44px] pl-10 pr-4 py-2 bg-gray-50 border border-gray-200 rounded-xl text-sm text-gray-900 placeholder:text-gray-400 focus:outline-none focus:bg-white focus:border-gray-900"
-            />
-          </div>
-
-          <div className="flex items-center gap-2">
-            {activeTab === "sales" && (
-              <div className="relative flex-1 sm:flex-initial">
-                <select
-                  value={paymentFilter}
-                  onChange={(e) => {
-                    setPaymentFilter(e.target.value);
-                    setCurrentPage(1);
-                  }}
-                  className="w-full min-h-[44px] appearance-none pl-3.5 pr-8 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs sm:text-sm font-semibold text-gray-800 focus:outline-none cursor-pointer"
-                >
-                  <option>All Payments</option>
-                  <option>Cash</option>
-                  <option>Card</option>
-                  <option>Mobile</option>
-                </select>
-                <ChevronDown className="absolute right-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" />
-              </div>
-            )}
-
-            <div className="relative flex-1 sm:flex-initial">
-              <select
-                value={sortOrder}
-                onChange={(e) =>
-                  setSortOrder(e.target.value as typeof sortOrder)
-                }
-                className="w-full min-h-[44px] appearance-none pl-3.5 pr-8 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs sm:text-sm font-semibold text-gray-800 focus:outline-none cursor-pointer"
-              >
-                <option value="newest">Newest First</option>
-                <option value="oldest">Oldest First</option>
-                <option value="highest">Highest Amount</option>
-                <option value="lowest">Lowest Amount</option>
-              </select>
-              <ArrowUpDown className="absolute right-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400 pointer-events-none" />
-            </div>
           </div>
         </div>
 
-        {/* Content: Mobile Cards (md:hidden) + Desktop Table (hidden md:block) */}
-        {loading ? (
-          <div className="py-16 text-center text-sm text-gray-400">
-            <RefreshCw className="w-6 h-6 animate-spin mx-auto mb-2 text-gray-300" />
-            Loading history...
-          </div>
-        ) : activeTab === "sales" ? (
-          paginatedSales.length === 0 ? (
-            <div className="py-16 px-4 text-center text-sm text-gray-400">
-              <ShoppingCart className="w-8 h-8 mx-auto mb-2 text-gray-300" />
-              No sales orders yet.
-            </div>
-          ) : (
-            <>
-              {/* Mobile Card List */}
-              <div className="md:hidden divide-y divide-gray-100">
-                {paginatedSales.map((order) => {
-                  const total = getOrderTotal(order);
-                  const disc = getOrderDiscount(order);
-                  const due = Number(order.due_amount) || 0;
-                  return (
-                    <div key={order.id} className="p-4 space-y-2.5">
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <span className="text-xs font-extrabold text-gray-900 font-mono">
-                            {shortId(order.id)}
-                          </span>
-                          <p className="text-sm font-bold text-gray-900 mt-0.5">
-                            {order.customer_name || "Walk-in"}
-                          </p>
-                          <p className="text-xs text-gray-500">
-                            {formatDate(order.created_at)} •{" "}
-                            {formatTime(order.created_at)}
-                          </p>
-                        </div>
-                        <div className="text-right">
-                          <p className="text-base font-black text-gray-900">
-                            ৳{formatBDT(total)}
-                          </p>
-                          {disc > 0 && (
-                            <p className="text-[11px] font-semibold text-emerald-700">
-                              Disc: -৳{formatBDT(disc)}
-                            </p>
-                          )}
-                          {due > 0 && (
-                            <p className="text-[11px] font-bold text-amber-700">
-                              Due: ৳{formatBDT(due)}
-                            </p>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="flex items-center justify-between gap-2 pt-1">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <SaleBadge
-                            status={order.status}
-                            paymentStatus={order.payment_status}
-                          />
-                          <span className="text-xs text-gray-500 font-medium">
-                            {order.item_count}{" "}
-                            {order.item_count === 1 ? "item" : "items"} •{" "}
-                            {order.payment_method}
-                          </span>
-                        </div>
-
-                        <div className="flex items-center gap-2">
-                          {due > 0 && (
-                            <div className="flex items-center gap-1">
-                              <button
-                                type="button"
-                                onClick={() => handleOpenCollectDue(order, "partial")}
-                                className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-xs font-bold text-white flex items-center gap-1 shadow-2xs transition-colors"
-                              >
-                                <Clock className="w-3.5 h-3.5" />
-                                <span>Pay Partial</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleOpenCollectDue(order, "full")}
-                                className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-xs font-bold text-white flex items-center gap-1 shadow-2xs transition-colors"
-                              >
-                                <CheckCircle2 className="w-3.5 h-3.5" />
-                                <span>Settle Full</span>
-                              </button>
-                            </div>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => handleOpenReceipt(order)}
-                            disabled={loadingReceiptId === order.id}
-                            className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#f3f0ea] hover:bg-gray-200 text-xs font-bold text-gray-900 flex items-center gap-1.5"
-                          >
-                            <Printer className="w-3.5 h-3.5" />
-                            <span>
-                              {loadingReceiptId === order.id
-                                ? "Loading..."
-                                : "Receipt"}
-                            </span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setOrderToDelete(order)}
-                            className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-red-50 hover:bg-red-100 text-xs font-bold text-red-600 flex items-center gap-1 transition-colors"
-                            title={t("deleteSale.button")}
-                            style={{
-                              fontFamily:
-                                "var(--font-noto-bengali), var(--font-geist-sans), sans-serif",
-                            }}
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            <span>{t("deleteSale.button")}</span>
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-
-              {/* Desktop Table */}
-              <div className="hidden md:block overflow-x-auto">
-                <table className="w-full">
-                  <thead>
-                    <tr className="border-b border-gray-100">
-                      {[
-                        "ORDER ID",
-                        "DATE & TIME",
-                        "CUSTOMER",
-                        "ITEMS",
-                        "DISCOUNT",
-                        "GRAND TOTAL (৳)",
-                        "PAYMENT",
-                        "STATUS",
-                        "RECEIPT",
-                      ].map((h) => (
-                        <th
-                          key={h}
-                          className="px-4 py-3 text-left text-[10px] font-bold text-gray-400 uppercase tracking-wider whitespace-nowrap"
-                        >
-                          {h}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {paginatedSales.map((order) => {
-                      const total = getOrderTotal(order);
-                      const disc = getOrderDiscount(order);
-                      const due = Number(order.due_amount) || 0;
-                      return (
-                        <tr
-                          key={order.id}
-                          className="border-b border-gray-50 hover:bg-gray-50/60 transition-colors"
-                        >
-                          <td className="px-4 py-3.5 text-xs font-bold text-gray-800 font-mono whitespace-nowrap">
-                            {shortId(order.id)}
-                          </td>
-                          <td className="px-4 py-3.5 whitespace-nowrap">
-                            <div className="text-xs font-semibold text-gray-800">
-                              {formatDate(order.created_at)}
-                            </div>
-                            <div className="text-[11px] text-gray-400">
-                              {formatTime(order.created_at)}
-                            </div>
-                          </td>
-                          <td className="px-4 py-3.5">
-                            <div className="text-xs font-semibold text-gray-900">
-                              {order.customer_name || "Walk-in"}
-                            </div>
-                            <div className="text-[11px] text-gray-400">
-                              {order.customer_mobile || "—"}
-                            </div>
-                          </td>
-                          <td className="px-4 py-3.5 text-xs font-semibold text-gray-600">
-                            {order.item_count}
-                          </td>
-                          <td className="px-4 py-3.5 text-xs font-semibold text-emerald-700 whitespace-nowrap">
-                            {disc > 0 ? `-৳${formatBDT(disc)}` : "—"}
-                          </td>
-                          <td className="px-4 py-3.5 whitespace-nowrap">
-                            <div className="text-xs font-extrabold text-gray-900">
-                              ৳{formatBDT(total)}
-                            </div>
-                            {due > 0 && (
-                              <div className="text-[10px] font-bold text-amber-700">
-                                Due: ৳{formatBDT(due)}
-                              </div>
-                            )}
-                          </td>
-                          <td className="px-4 py-3.5">
-                            <div className="flex items-center gap-1.5 text-xs font-semibold text-gray-600">
-                              <PaymentIcon method={order.payment_method} />
-                              <span>{order.payment_method}</span>
-                            </div>
-                          </td>
-                          <td className="px-4 py-3.5">
-                            <SaleBadge
-                              status={order.status}
-                              paymentStatus={order.payment_status}
-                            />
-                          </td>
-                          <td className="px-4 py-3.5">
-                            <div className="flex items-center gap-1.5">
-                              {due > 0 && (
-                                <>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleOpenCollectDue(order, "partial")}
-                                    className="min-h-[34px] px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-xs font-bold text-white flex items-center gap-1 shadow-2xs transition-colors whitespace-nowrap"
-                                    title="Pay Partial Due"
-                                  >
-                                    <Clock className="w-3.5 h-3.5" />
-                                    <span>Pay Partial</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleOpenCollectDue(order, "full")}
-                                    className="min-h-[34px] px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-xs font-bold text-white flex items-center gap-1 shadow-2xs transition-colors whitespace-nowrap"
-                                    title="Settle Full Due"
-                                  >
-                                    <CheckCircle2 className="w-3.5 h-3.5" />
-                                    <span>Settle Full</span>
-                                  </button>
-                                </>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => handleOpenReceipt(order)}
-                                disabled={loadingReceiptId === order.id}
-                                className="min-h-[34px] px-3 py-1.5 rounded-lg bg-[#f3f0ea] hover:bg-gray-200 text-xs font-bold text-gray-900 flex items-center gap-1.5 whitespace-nowrap"
-                              >
-                                <Printer className="w-3.5 h-3.5" />
-                                <span>Receipt</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setOrderToDelete(order)}
-                                className="min-h-[34px] px-2.5 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-xs font-bold text-red-600 flex items-center gap-1 whitespace-nowrap transition-colors"
-                                title={t("deleteSale.button")}
-                                style={{
-                                  fontFamily:
-                                    "var(--font-noto-bengali), var(--font-geist-sans), sans-serif",
-                                }}
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                                <span>{t("deleteSale.button")}</span>
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </>
-          )
-        ) : activeTab === "returns" ? (
-          paginatedReturns.length === 0 ? (
-            <div className="py-16 px-4 text-center text-sm text-gray-400">
-              <RotateCcw className="w-8 h-8 mx-auto mb-2 text-gray-300" />
-              No sales returns recorded yet.
-            </div>
-          ) : (
-            <>
-              <div className="md:hidden divide-y divide-gray-100">
-                {paginatedReturns.map((ret) => (
-                  <div key={ret.id} className="p-4 space-y-2">
-                    <div className="flex justify-between items-start gap-2">
-                      <div>
-                        <span className="text-xs font-bold font-mono text-gray-700">
-                          {shortId(ret.id)}
-                        </span>
-                        <p className="text-sm font-bold text-gray-900">
-                          {ret.customer_name || "Walk-in"}
-                        </p>
-                        <p className="text-xs text-gray-500">
-                          {formatDate(ret.created_at)} •{" "}
-                          {formatTime(ret.created_at)}
-                        </p>
-                      </div>
-                      <p className="text-base font-black text-gray-900">
-                        ৳{formatBDT(ret.refund_amount)}
-                      </p>
-                    </div>
-                    <div className="flex items-center justify-between text-xs text-gray-500">
-                      <span>
-                        {ret.item_count} items • via {ret.refund_method}
-                      </span>
-                      <span className="px-2 py-0.5 rounded-full bg-gray-900 text-white text-[10px] font-bold">
-                        Refunded
-                      </span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              <div className="hidden md:block overflow-x-auto">
-                <table className="w-full">
-                  <thead>
-                    <tr className="border-b border-gray-100">
-                      {[
-                        "RETURN ID",
-                        "DATE & TIME",
-                        "CUSTOMER",
-                        "ITEMS",
-                        "REFUND (৳)",
-                        "METHOD",
-                        "STATUS",
-                      ].map((h) => (
-                        <th
-                          key={h}
-                          className="px-4 py-3 text-left text-[10px] font-bold text-gray-400 uppercase tracking-wider whitespace-nowrap"
-                        >
-                          {h}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {paginatedReturns.map((ret) => (
-                      <tr
-                        key={ret.id}
-                        className="border-b border-gray-50 hover:bg-gray-50/60"
-                      >
-                        <td className="px-4 py-3.5 text-xs font-bold font-mono text-gray-700">
-                          {shortId(ret.id)}
-                        </td>
-                        <td className="px-4 py-3.5">
-                          <div className="text-xs font-semibold text-gray-800">
-                            {formatDate(ret.created_at)}
-                          </div>
-                          <div className="text-[11px] text-gray-400">
-                            {formatTime(ret.created_at)}
-                          </div>
-                        </td>
-                        <td className="px-4 py-3.5">
-                          <div className="text-xs font-semibold text-gray-900">
-                            {ret.customer_name || "Walk-in"}
-                          </div>
-                          <div className="text-[11px] text-gray-400">
-                            {ret.customer_mobile || "—"}
-                          </div>
-                        </td>
-                        <td className="px-4 py-3.5 text-xs font-semibold text-gray-600">
-                          {ret.item_count}
-                        </td>
-                        <td className="px-4 py-3.5 text-xs font-bold text-gray-900">
-                          ৳{formatBDT(ret.refund_amount)}
-                        </td>
-                        <td className="px-4 py-3.5">
-                          <div className="flex items-center gap-1.5 text-xs font-semibold text-gray-600">
-                            <PaymentIcon method={ret.refund_method} />
-                            <span>{ret.refund_method}</span>
-                          </div>
-                        </td>
-                        <td className="px-4 py-3.5">
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-gray-900 text-white">
-                            <RotateCcw className="w-3 h-3" /> Refunded
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </>
-          )
-        ) : paginatedPurchases.length === 0 ? (
-          <div className="py-16 px-4 text-center text-sm text-gray-400">
-            <Package className="w-8 h-8 mx-auto mb-2 text-gray-300" />
-            No purchase records yet.
-          </div>
-        ) : (
+        {/* Summary */}
+        {isOwner && (
           <>
-            <div className="md:hidden divide-y divide-gray-100">
-              {paginatedPurchases.map((po) => (
-                <div key={po.id} className="p-4 space-y-2">
-                  <div className="flex justify-between items-start gap-2">
-                    <div className="min-w-0">
-                      <p className="text-sm font-bold text-gray-900 truncate">
-                        {po.product_name}
-                      </p>
-                      <p className="text-xs text-gray-500">
-                        Supplier: {po.supplier_name || "—"} • Qty: {po.quantity}
-                      </p>
-                      <p className="text-[11px] text-gray-400">
-                        {formatDate(po.created_at)}
-                      </p>
-                    </div>
-                    <p className="text-base font-black text-gray-900 shrink-0">
-                      ৳{formatBDT(po.total_cost)}
-                    </p>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs text-gray-500">
-                      {po.payment_method}
-                    </span>
-                    <PurchaseBadge status={po.status} />
-                  </div>
-                </div>
-              ))}
+            <div className="hidden md:grid grid-cols-4 bg-white rounded-2xl border border-[#ebe7e0] overflow-hidden">
+              <button type="button" onClick={() => handleTabChange("sales")} className="text-left p-5 bg-[#fbeae2]">
+                <p className="text-xs font-semibold text-[#9a3f1e]">{tt("orders.salesRevenue")}</p>
+                <p className="font-display text-2xl font-bold text-gray-900 mt-2">{loading ? "—" : taka(totalSalesAmount)}</p>
+                <p className="text-[11px] text-[#9a3f1e] mt-1">{completedSales.length === 1 ? tt("orders.orderOne") : tt("orders.ordersCount", { count: completedSales.length })}</p>
+              </button>
+              <div className="p-5 border-l border-[#ebe7e0]">
+                <p className="text-xs font-semibold text-gray-500">{tt("orders.dailyAverage")}</p>
+                <p className="font-display text-2xl font-bold text-gray-900 mt-2">{loading ? "—" : tt("orders.perDay", { amount: taka(dailyAverage) })}</p>
+                <p className="text-[11px] text-gray-500 mt-1">{sellingDays === 1 ? tt("orders.avgHintOne") : tt("orders.avgHint", { days: sellingDays })}</p>
+              </div>
+              <button type="button" onClick={() => handleTabChange("returns")} className="text-left p-5 border-l border-[#ebe7e0] hover:bg-[#faf8f5]">
+                <p className="text-xs font-semibold text-gray-500">{tt("orders.refunds")}</p>
+                <p className="font-display text-2xl font-bold text-gray-900 mt-2">{loading ? "—" : taka(totalRefundsAmount)}</p>
+                <p className="text-[11px] text-gray-500 mt-1">{allReturns.length === 1 ? tt("orders.orderOne") : tt("orders.ordersCount", { count: allReturns.length })}</p>
+              </button>
+              <button type="button" onClick={() => handleTabChange("purchase")} className="text-left p-5 border-l border-[#ebe7e0] hover:bg-[#faf8f5]">
+                <p className="text-xs font-semibold text-gray-500">{tt("orders.purchaseCost")}</p>
+                <p className="font-display text-2xl font-bold text-gray-900 mt-2">{loading ? "—" : taka(totalPurchasesAmount)}</p>
+                <p className="text-[11px] text-gray-500 mt-1">{dateFilteredPurchases.length === 1 ? tt("orders.batchOne") : tt("orders.batches", { count: dateFilteredPurchases.length })}</p>
+              </button>
             </div>
 
-            <div className="hidden md:block overflow-x-auto">
-              <table className="w-full">
-                <thead>
-                  <tr className="border-b border-gray-100">
-                    {[
-                      "PO ID",
-                      "DATE",
-                      "SUPPLIER",
-                      "PRODUCT",
-                      "QTY",
-                      "TOTAL COST (৳)",
-                      "PAYMENT",
-                      "STATUS",
-                    ].map((h) => (
-                      <th
-                        key={h}
-                        className="px-4 py-3 text-left text-[10px] font-bold text-gray-400 uppercase tracking-wider whitespace-nowrap"
-                      >
-                        {h}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {paginatedPurchases.map((po) => (
-                    <tr
-                      key={po.id}
-                      className="border-b border-gray-50 hover:bg-gray-50/60"
-                    >
-                      <td className="px-4 py-3.5 text-xs font-bold font-mono text-gray-700">
-                        {shortId(po.id)}
-                      </td>
-                      <td className="px-4 py-3.5 text-xs font-semibold text-gray-700 whitespace-nowrap">
-                        {formatDate(po.created_at)}
-                      </td>
-                      <td className="px-4 py-3.5 text-xs font-semibold text-gray-800">
-                        {po.supplier_name || "—"}
-                      </td>
-                      <td className="px-4 py-3.5 text-xs font-semibold text-gray-700 max-w-[180px] truncate">
-                        {po.product_name}
-                      </td>
-                      <td className="px-4 py-3.5 text-xs font-semibold text-gray-600">
-                        {po.quantity}
-                      </td>
-                      <td className="px-4 py-3.5 text-xs font-bold text-gray-900 whitespace-nowrap">
-                        ৳{formatBDT(po.total_cost)}
-                      </td>
-                      <td className="px-4 py-3.5">
-                        <div className="flex items-center gap-1.5 text-xs font-semibold text-gray-600">
-                          <PaymentIcon method={po.payment_method} />
-                          <span>{po.payment_method}</span>
-                        </div>
-                      </td>
-                      <td className="px-4 py-3.5">
-                        <PurchaseBadge status={po.status} />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            <div className="md:hidden bg-white rounded-2xl border border-[#ebe7e0] overflow-hidden">
+              <div className="bg-[#fbeae2] p-4 flex items-end justify-between gap-3">
+                <div>
+                  <p className="text-xs font-semibold text-[#9a3f1e]">{tt("orders.salesRevenue")}</p>
+                  <p className="font-display text-[26px] font-bold text-gray-900 mt-1 leading-tight">{loading ? "—" : taka(totalSalesAmount)}</p>
+                </div>
+                <div className="text-right text-[11px] text-[#9a3f1e]">
+                  <p>{tt("orders.ordersCount", { count: completedSales.length })}</p>
+                  <p>{tt("orders.perDay", { amount: taka(dailyAverage) })}</p>
+                </div>
+              </div>
+              <div className="grid grid-cols-2">
+                <div className="p-4">
+                  <p className="text-xs text-gray-500">{tt("orders.refunds")}</p>
+                  <p className="font-display text-lg font-bold">{loading ? "—" : taka(totalRefundsAmount)}</p>
+                </div>
+                <div className="p-4 border-l border-[#ebe7e0]">
+                  <p className="text-xs text-gray-500">{tt("orders.purchaseCost")}</p>
+                  <p className="font-display text-lg font-bold">{loading ? "—" : taka(totalPurchasesAmount)}</p>
+                </div>
+              </div>
             </div>
           </>
         )}
 
-        {/* Pagination */}
-        {!loading && activeData.length > 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-3 px-4 sm:px-6 py-4 border-t border-gray-100">
-            <span className="text-xs text-gray-500 font-semibold">
-              Showing{" "}
-              {Math.min((currentPage - 1) * ITEMS_PER_PAGE + 1, activeData.length)}
-              –{Math.min(currentPage * ITEMS_PER_PAGE, activeData.length)} of{" "}
-              {activeData.length}
-            </span>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                disabled={currentPage === 1}
-                className="w-10 h-10 flex items-center justify-center rounded-xl border border-gray-200 text-gray-600 hover:bg-gray-50 disabled:opacity-30"
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-              <span className="px-3 text-xs font-bold text-gray-700">
-                {currentPage} / {totalPages}
-              </span>
-              <button
-                type="button"
-                onClick={() =>
-                  setCurrentPage((p) => Math.min(totalPages, p + 1))
-                }
-                disabled={currentPage === totalPages}
-                className="w-10 h-10 flex items-center justify-center rounded-xl border border-gray-200 text-gray-600 hover:bg-gray-50 disabled:opacity-30"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
+        {/* List card */}
+        <section className="bg-white rounded-2xl border border-[#ebe7e0]">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 p-4">
+            <div className={`grid ${isOwner ? "grid-cols-3" : "grid-cols-2"} lg:inline-flex bg-[#f1efea] rounded-xl p-1 gap-1`}>
+              {(["sales", "returns", "purchase"] as Tab[])
+                .filter((tab) => tab !== "purchase" || isOwner)
+                .map((tab) => {
+                  const count = tab === "sales" ? completedSales.length : tab === "returns" ? allReturns.length : dateFilteredPurchases.length;
+                  const label = tab === "sales" ? tt("orders.tabSales") : tab === "returns" ? tt("orders.tabReturns") : tt("orders.tabPurchases");
+                  return (
+                    <button
+                      key={tab}
+                      type="button"
+                      onClick={() => handleTabChange(tab)}
+                      className={`h-9 px-3.5 rounded-lg text-xs font-bold whitespace-nowrap ${activeTab === tab ? "bg-white text-gray-900 shadow-sm" : "text-gray-600 hover:text-gray-900"}`}
+                    >
+                      {label} <span className={activeTab === tab ? "text-gray-500" : "text-gray-400"}>{count}</span>
+                    </button>
+                  );
+                })}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <div className="relative flex-1 lg:flex-none">
+                <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  value={search}
+                  onChange={(e) => {
+                    setSearch(e.target.value);
+                    resetPaging();
+                  }}
+                  placeholder={tk("orders.searchPlaceholder")}
+                  className="h-10 w-full lg:w-64 pl-9 pr-3 rounded-xl bg-[#f6f4f0] border border-transparent text-sm placeholder:text-gray-400 outline-none focus:bg-white focus:border-gray-300"
+                />
+              </div>
+              <div className="relative hidden sm:block">
+                <select
+                  value={paymentFilter}
+                  onChange={(e) => {
+                    setPaymentFilter(e.target.value);
+                    resetPaging();
+                  }}
+                  aria-label={tt("orders.allPayments")}
+                  className="h-10 appearance-none pl-3 pr-8 rounded-xl bg-white border border-[#ebe7e0] text-sm font-semibold text-gray-800 outline-none cursor-pointer"
+                >
+                  <option value="All Payments">{tt("orders.allPayments")}</option>
+                  {paymentMethods.map((m) => (
+                    <option key={m} value={m}>{m}</option>
+                  ))}
+                </select>
+                <ChevronDown className="w-4 h-4 text-gray-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              </div>
+              <div className="relative">
+                <Calendar className="sm:hidden w-4 h-4 text-gray-700 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <select
+                  value={datePeriod}
+                  onChange={(e) => {
+                    setDatePeriod(e.target.value as DatePeriod);
+                    resetPaging();
+                  }}
+                  aria-label={periodLabel}
+                  className="h-10 appearance-none pl-9 sm:pl-3 pr-8 rounded-xl bg-white border border-[#ebe7e0] text-sm font-semibold text-gray-800 outline-none cursor-pointer"
+                >
+                  <option value="All Time">{tt("orders.allTime")}</option>
+                  <option value="Today">{tt("orders.today")}</option>
+                  <option value="This Week">{tt("orders.thisWeek")}</option>
+                  <option value="This Month">{tt("orders.thisMonth")}</option>
+                </select>
+                <ChevronDown className="w-4 h-4 text-gray-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              </div>
             </div>
           </div>
-        )}
+
+          <div className="px-2 sm:px-3 pb-3">
+            {loading && salesOrders.length === 0 ? (
+              <div className="space-y-2 p-2">
+                {[0, 1, 2, 3].map((i) => (
+                  <div key={i} className="h-14 rounded-xl bg-gray-100 animate-pulse" />
+                ))}
+              </div>
+            ) : shown.length === 0 ? (
+              <p className="py-12 text-center text-sm text-gray-500">{emptyText}</p>
+            ) : (
+              groups.map((g) => (
+                <div key={g.key} className="mb-1">
+                  <p className="px-3 pt-3 pb-1.5 text-[11px] font-bold text-gray-500">{dayLabel(g.rows[0].created_at)}</p>
+                  <div className="space-y-0.5">
+                    {g.rows.map((row) =>
+                      activeTab === "sales" ? (
+                        <SaleRow key={row.id} order={row as SaleOrder} />
+                      ) : activeTab === "returns" ? (
+                        <ReturnRow key={row.id} r={row as SalesReturn} />
+                      ) : (
+                        <PurchaseRow key={row.id} p={row as PurchaseOrder} />
+                      )
+                    )}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
+          {shown.length > 0 && (
+            <div className={`${left > 0 ? "flex" : "hidden sm:flex"} items-center justify-between gap-3 px-4 sm:px-5 py-4 border-t border-[#f1efea]`}>
+              <p className="hidden sm:block text-xs text-gray-500">{tt("orders.showing", { shown: shown.length, total: activeList.length, what })}</p>
+              {left > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setVisible((v) => v + PAGE_SIZE)}
+                  className="w-full sm:w-auto h-10 px-4 rounded-xl border border-[#ebe7e0] bg-white text-sm font-bold text-gray-900 hover:bg-gray-50"
+                >
+                  <span className="hidden sm:inline">{tt("orders.loadMore")}</span>
+                  <span className="sm:hidden">{tt("orders.loadMoreLeft", { count: left })}</span>
+                </button>
+              )}
+            </div>
+          )}
+        </section>
       </div>
 
       {/* Receipt Viewer / Thermal Reprint Modal */}
-      <ReceiptModal
-        order={receiptOrder}
-        onClose={() => setReceiptOrder(null)}
-        title="Order Receipt"
-        primaryActionLabel="Done"
-      />
+      <ReceiptModal order={receiptOrder} onClose={() => setReceiptOrder(null)} title="Order Receipt" primaryActionLabel="Done" />
 
       {/* Collect Due Modal */}
       <CollectDueModal
@@ -1471,15 +997,9 @@ export default function HistoryPage() {
       {/* Delete Sale Toast */}
       {deleteToast && (
         <div
-          style={{
-            zIndex: Z_INDEX.toast,
-            fontFamily:
-              "var(--font-noto-bengali), var(--font-geist-sans), sans-serif",
-          }}
+          style={{ zIndex: Z_INDEX.toast, fontFamily: "var(--font-noto-bengali), var(--font-geist-sans), sans-serif" }}
           className={`fixed bottom-5 right-5 max-w-sm px-4 py-3 rounded-2xl shadow-lg border text-xs font-bold ${
-            deleteToast.type === "success"
-              ? "bg-emerald-50 border-emerald-200 text-emerald-800"
-              : "bg-red-50 border-red-200 text-red-800"
+            deleteToast.type === "success" ? "bg-emerald-50 border-emerald-200 text-emerald-800" : "bg-red-50 border-red-200 text-red-800"
           }`}
         >
           {deleteToast.text}
@@ -1491,11 +1011,7 @@ export default function HistoryPage() {
         <div
           role="dialog"
           aria-modal="true"
-          style={{
-            zIndex: Z_INDEX.bottomSheet,
-            fontFamily:
-              "var(--font-noto-bengali), var(--font-geist-sans), sans-serif",
-          }}
+          style={{ zIndex: Z_INDEX.bottomSheet, fontFamily: "var(--font-noto-bengali), var(--font-geist-sans), sans-serif" }}
           className="fixed inset-0 flex items-center justify-center bg-black/50 p-4"
         >
           <div className="bg-white rounded-2xl p-6 max-w-sm w-full shadow-2xl border border-gray-100 space-y-4">
@@ -1504,21 +1020,13 @@ export default function HistoryPage() {
                 <Trash2 className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="text-base font-extrabold text-gray-900">
-                  {t("deleteSale.confirmTitle")}
-                </h3>
+                <h3 className="text-base font-extrabold text-gray-900">{t("deleteSale.confirmTitle")}</h3>
                 <p className="text-xs text-gray-500 mt-1">
-                  {shortId(orderToDelete.id)} •{" "}
-                  {orderToDelete.customer_name || "Walk-in"} • ৳
-                  {formatBDT(getOrderTotal(orderToDelete))}
+                  {shortId(orderToDelete.id)} • {orderToDelete.customer_name || "Walk-in"} • ৳{formatBDT(getOrderTotal(orderToDelete))}
                 </p>
               </div>
             </div>
-
-            <p className="text-xs text-gray-700 leading-relaxed bg-red-50/70 border border-red-100 rounded-xl p-3">
-              {t("deleteSale.confirmDesc")}
-            </p>
-
+            <p className="text-xs text-gray-700 leading-relaxed bg-red-50/70 border border-red-100 rounded-xl p-3">{t("deleteSale.confirmDesc")}</p>
             <div className="flex items-center gap-2 pt-1">
               <button
                 type="button"
@@ -1534,9 +1042,7 @@ export default function HistoryPage() {
                 disabled={isDeletingOrder}
                 className="flex-1 min-h-[44px] py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-sm font-bold text-white transition-colors disabled:opacity-50"
               >
-                {isDeletingOrder
-                  ? t("deleteSale.deleting")
-                  : t("deleteSale.confirmAction")}
+                {isDeletingOrder ? t("deleteSale.deleting") : t("deleteSale.confirmAction")}
               </button>
             </div>
           </div>
