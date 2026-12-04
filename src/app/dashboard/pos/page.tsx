@@ -1734,18 +1734,6 @@ export default function POSPage() {
 
           <button
             type="button"
-            onClick={() => setIsVisualSearchOpen(true)}
-            aria-label="Visual product search with camera"
-            title="Visual Product Search"
-            className="relative min-w-[46px] min-h-[46px] bg-emerald-50 border border-emerald-200 rounded-xl flex items-center justify-center text-emerald-800 hover:bg-emerald-100 shadow-2xs shrink-0 transition-colors"
-          >
-            <Camera className="w-5 h-5" />
-            <span className="absolute -top-1.5 -right-1.5 px-1.5 py-0.5 rounded-full bg-amber-500 text-[9px] font-black text-white leading-none shadow-xs">
-              NEW
-            </span>
-          </button>
-          <button
-            type="button"
             onClick={() => setIsScannerOpen(true)}
             aria-label="Scan barcode with camera"
             className="min-w-[46px] min-h-[46px] bg-white border border-gray-200 rounded-xl flex items-center justify-center text-gray-800 hover:bg-gray-50 shadow-2xs shrink-0"
