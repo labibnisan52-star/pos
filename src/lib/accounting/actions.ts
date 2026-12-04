@@ -91,6 +91,31 @@ export const ACTIONS = {
       idempotency_key: idem,
     },
   },
+  "update-investment": {
+    rpc: "fin_update_investment",
+    fields: {
+      id: uuid(),
+      amount: amount(),
+      txn_date: date(),
+      account_id: uuid(false),
+      source_of_funds: text(200),
+      description: text(500),
+      notes: text(2000),
+      reason: text(500),
+    },
+  },
+  "update-withdrawal": {
+    rpc: "fin_update_withdrawal",
+    fields: {
+      id: uuid(),
+      amount: amount(),
+      txn_date: date(),
+      account_id: uuid(),
+      description: text(500),
+      notes: text(2000),
+      reason: text(500),
+    },
+  },
   "create-withdrawal": {
     rpc: "fin_create_withdrawal",
     fields: {
