@@ -14,7 +14,6 @@ import {
   LogOut,
   RotateCcw,
   ShoppingCart,
-  Briefcase,
   Menu,
   X,
   Globe,
@@ -63,7 +62,6 @@ const ALL_NAV_ITEMS: NavItem[] = [
   { name: "Public Catalog", href: "/catalog", icon: Globe, labelKey: "home.navCatalog", group: "stock", external: true },
   { name: "Customers", href: "/dashboard/customers", icon: Users, labelKey: "home.navCustomers", group: "money" },
   { name: "Dues", href: "/dashboard/dues", icon: Coins, labelKey: "home.navDues", group: "money" },
-  { name: "Investors", href: "/dashboard/investors", icon: Briefcase, labelKey: "home.navInvestors", group: "money" },
   { name: "Accounting", href: "/dashboard/accounting", icon: Calculator, labelKey: "home.navAccounting", group: "money" },
   { name: "Analytics", href: "/dashboard/analytics", icon: BarChart2, labelKey: "home.navAnalytics", group: "money" },
   { name: "Settings", href: "/dashboard/settings", icon: Settings, labelKey: "home.navSettings", group: "bottom" },
@@ -369,15 +367,72 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             <p className="text-[11px] text-gray-500">{tn("home.storePos")}</p>
           </div>
         </div>
-        <nav className="flex-1 overflow-y-auto no-scrollbar px-3">{renderGroups("rail")}</nav>
-        <div className="p-3 space-y-2 shrink-0 border-t border-[#ebe7e0]">
-          {bottomItems.map((i) => renderLink(i, "rail"))}
-          {userCard("rail")}
-        </div>
+        <nav className="flex-1 overflow-y-auto no-scrollbar px-3 pb-3">{renderGroups("rail")}</nav>
       </aside>
 
       {/* Main content */}
       <main className="flex-1 min-w-0 min-h-0 overflow-hidden flex flex-col bg-[#f6f4f0]">
+        {/* Desktop top appbar (md+) */}
+        <header className="hidden md:flex h-14 px-5 bg-white border-b border-[#ebe7e0] items-center justify-between shrink-0 z-20">
+          <div className="flex items-center gap-2 min-w-0">
+            <h1 className="font-display text-base font-bold text-gray-900 truncate">
+              {currentNav ? tn(currentNav.labelKey) : shopName}
+            </h1>
+          </div>
+
+          <div className="flex items-center gap-2.5 shrink-0">
+            {bottomItems.map((item) => {
+              const Icon = item.icon;
+              const active = isActive(pathname, item.href);
+              return (
+                <Link
+                  key={item.name}
+                  href={item.href}
+                  prefetch
+                  onClick={() => {
+                    if (pathname !== item.href) setPendingHref(item.href);
+                  }}
+                  className={`h-9 px-3 rounded-xl text-sm font-semibold flex items-center gap-2 transition-colors ${
+                    active
+                      ? "bg-[#fbeae2] text-[#b4441f]"
+                      : "text-gray-700 hover:bg-[#f6f4f0] hover:text-gray-900"
+                  }`}
+                >
+                  <Icon
+                    className={`w-4 h-4 ${
+                      active ? "text-[#c4552c]" : "text-gray-500"
+                    }`}
+                  />
+                  <span>{tn(item.labelKey)}</span>
+                </Link>
+              );
+            })}
+
+            <div className="flex items-center gap-2.5 rounded-xl bg-[#f6f4f0] pl-2 pr-1.5 py-1">
+              <span className="w-7 h-7 rounded-full bg-gray-900 text-white font-bold text-xs flex items-center justify-center shrink-0">
+                {roleLabel.charAt(0)}
+              </span>
+              <div className="min-w-0 max-w-[140px]">
+                <p className="text-xs font-bold text-gray-900 leading-tight truncate">
+                  {roleLabel}
+                </p>
+                <p className="text-[10px] text-gray-500 leading-tight truncate">
+                  {user?.email || roleSub}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleLogout}
+                aria-label={tn("home.logOut")}
+                title={tn("home.logOut")}
+                className="w-7 h-7 rounded-lg flex items-center justify-center text-[#c4552c] hover:bg-white shrink-0 transition-colors"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        </header>
+
         {isOffline && <OfflineStatusBanner />}
         {isRestrictedForSalesman ? (
           <div className="flex-1 flex items-center justify-center flex-col p-6 text-center">
