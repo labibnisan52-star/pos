@@ -75,3 +75,8 @@ input[type="number"] {
     background: #fff !important;
   }
 }
+
+/* Display face for page titles and headline numbers (Bangla falls back to Noto) */
+.font-display {
+  font-family: var(--font-display), var(--font-noto-bengali), var(--font-geist-sans), sans-serif;
+}

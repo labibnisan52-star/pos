@@ -117,6 +117,24 @@ export default function InventoryPage() {
     fetchProducts();
   }, [fetchProducts]);
 
+  // Deep links from the dashboard: ?q=search, ?status=Low Stock, ?add=1
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const q = params.get("q");
+    const status = params.get("status");
+    const add = params.get("add") === "1";
+    if (!q && !status && !add) return;
+    const id = setTimeout(() => {
+      if (q) setSearch(q);
+      if (status && ["In Stock", "Low Stock", "Out of Stock"].includes(status)) setFilterStatus(status);
+      if (add) {
+        setProductToEdit(null);
+        setIsModalOpen(true);
+      }
+    }, 0);
+    return () => clearTimeout(id);
+  }, []);
+
   const handleDelete = async (id: string) => {
     if (typeof navigator !== "undefined" && !navigator.onLine) {
       alert(t("offline.internetRequired"));

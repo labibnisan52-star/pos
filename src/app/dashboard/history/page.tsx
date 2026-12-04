@@ -190,6 +190,14 @@ export default function HistoryPage() {
   );
   const [search, setSearch] = useState("");
   const [paymentFilter, setPaymentFilter] = useState("All Payments");
+
+  // Deep link from the dashboard search box: ?q=…
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search).get("q");
+    if (!q) return;
+    const id = setTimeout(() => setSearch(q), 0);
+    return () => clearTimeout(id);
+  }, []);
   const [datePeriod, setDatePeriod] = useState<DatePeriod>("All Time");
   const [sortOrder, setSortOrder] = useState<
     "newest" | "oldest" | "highest" | "lowest"
