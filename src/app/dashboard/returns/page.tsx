@@ -1,29 +1,17 @@
 "use client";
 
-import React, { useState, useCallback, useMemo } from "react";
+import React, { useState, useCallback, useMemo, useEffect } from "react";
 import Link from "next/link";
-import {
-  Search,
-  Calendar,
-  User,
-  CheckSquare,
-  Square,
-  Plus,
-  Minus,
-  RotateCcw,
-  Check,
-  Banknote,
-  CreditCard,
-  Smartphone,
-  Package,
-  AlertCircle,
-  Receipt,
-} from "lucide-react";
+import { useRouter } from "next/navigation";
+import { Check, ChevronLeft, Loader2, Minus, Package, Plus, ReceiptText, RotateCcw, Search } from "lucide-react";
 import { createClient } from "@/utils/supabase/client";
-import {
-  calculateReturnTotals,
-  formatBDT,
-} from "@/lib/calculations";
+import { useTranslation, type TranslationKey } from "@/lib/i18n";
+import { calculateReturnTotals, formatBDT } from "@/lib/calculations";
+
+/** UI language for this screen (the mockup is English; switch to "bn" for Bangla). */
+const LOCALE = "en" as const;
+const ACCENT = "#c4552c";
+const CUSTOM_REASONS_KEY = "rizq_return_reasons";
 
 type OrderInfo = {
   id: string;
@@ -36,6 +24,7 @@ type OrderInfo = {
   grand_total?: number;
   total_amount: number;
   paid_amount?: number;
+  due_amount?: number;
   payment_method: string;
   status: string;
 };
@@ -46,8 +35,9 @@ type ReturnItem = {
   product_name: string;
   variant_label?: string | null;
   image_url?: string;
-  image_color?: string;
   original_qty: number;
+  /** Units already returned earlier (partial returns) */
+  returned_qty: number;
   return_qty: number;
   unit_price: number;
   selected: boolean;
@@ -55,38 +45,63 @@ type ReturnItem = {
 
 type RefundMethod = "Cash" | "Card" | "Mobile";
 
-const RETURN_REASONS = [
-  "Wrong Size / Fit Issue",
-  "Damaged / Defective",
-  "Wrong Item / Variant",
-  "Customer Changed Mind",
-  "Exchange / Other",
+/** Built-in reasons: the stored value stays the same as before so reports keep matching. */
+const BUILT_IN_REASONS: Array<{ value: string; labelKey: TranslationKey }> = [
+  { value: "Wrong Size / Fit Issue", labelKey: "ret.reasonSize" },
+  { value: "Damaged / Defective", labelKey: "ret.reasonDamaged" },
+  { value: "Wrong Item / Variant", labelKey: "ret.reasonWrongItem" },
+  { value: "Customer Changed Mind", labelKey: "ret.reasonMind" },
+  { value: "Exchange / Other", labelKey: "ret.reasonExchange" },
 ];
 
-const formatDate = (iso: string) =>
-  new Date(iso).toLocaleDateString("en-GB", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-  });
+const formatDate = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
+const shortId = (id: string) => "#ORD-" + id.replace(/-/g, "").slice(0, 6).toUpperCase();
+const taka = (n: number) => `৳${formatBDT(n)}`;
 
-const shortId = (id: string) =>
-  "#ORD-" + id.replace(/-/g, "").slice(0, 6).toUpperCase();
+function StepBadge({ n, done }: { n: number; done?: boolean }) {
+  return done ? (
+    <span className="w-6 h-6 rounded-full bg-[#4c9a64] text-white flex items-center justify-center shrink-0">
+      <Check className="w-3.5 h-3.5" strokeWidth={3} />
+    </span>
+  ) : (
+    <span className="w-6 h-6 rounded-full bg-gray-900 text-white text-xs font-bold flex items-center justify-center shrink-0">{n}</span>
+  );
+}
+
+function Toggle({ on, onChange, label }: { on: boolean; onChange: (v: boolean) => void; label: string }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-label={label}
+      onClick={() => onChange(!on)}
+      className={`relative w-11 h-6 rounded-full transition-colors shrink-0 ${on ? "bg-[#4c9a64]" : "bg-gray-300"}`}
+    >
+      <span className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-all ${on ? "left-[22px]" : "left-0.5"}`} />
+    </button>
+  );
+}
 
 export default function SalesReturnPage() {
   const supabase = useMemo(() => createClient(), []);
+  const router = useRouter();
+  const { t } = useTranslation(LOCALE);
 
   // Search
   const [searchInput, setSearchInput] = useState("");
   const [searching, setSearching] = useState(false);
-  const [searchError, setSearchError] = useState("");
+  const [searchError, setSearchError] = useState<TranslationKey | "">("");
 
   // Found order
   const [order, setOrder] = useState<OrderInfo | null>(null);
   const [items, setItems] = useState<ReturnItem[]>([]);
 
   // Form
-  const [reason, setReason] = useState(RETURN_REASONS[0]);
+  const [reason, setReason] = useState(BUILT_IN_REASONS[0].value);
+  const [customReasons, setCustomReasons] = useState<string[]>([]);
+  const [addingReason, setAddingReason] = useState(false);
+  const [reasonDraft, setReasonDraft] = useState("");
   const [notes, setNotes] = useState("");
   const [refundMethod, setRefundMethod] = useState<RefundMethod>("Cash");
   const [restockingFeeInput, setRestockingFeeInput] = useState("");
@@ -95,7 +110,21 @@ export default function SalesReturnPage() {
   const [submitting, setSubmitting] = useState(false);
   const [success, setSuccess] = useState(false);
   const [savedRefundAmount, setSavedRefundAmount] = useState(0);
+  const [savedDueReduced, setSavedDueReduced] = useState(0);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [restockAll, setRestockAll] = useState(true);
+
+  useEffect(() => {
+    const id = setTimeout(() => {
+      try {
+        const saved = JSON.parse(localStorage.getItem(CUSTOM_REASONS_KEY) || "[]");
+        if (Array.isArray(saved)) setCustomReasons(saved.filter((r) => typeof r === "string").slice(0, 20));
+      } catch {
+        // ignore
+      }
+    }, 0);
+    return () => clearTimeout(id);
+  }, []);
 
   const handleFindOrder = useCallback(async () => {
     const raw = searchInput.trim();
@@ -107,12 +136,7 @@ export default function SalesReturnPage() {
     setSuccess(false);
 
     try {
-      const cleanedId = raw
-        .replace(/^#/, "")
-        .replace(/^ORD[-\s]*/i, "")
-        .replace(/[-\s]/g, "")
-        .toUpperCase();
-
+      const cleanedId = raw.replace(/^#/, "").replace(/^ORD[-\s]*/i, "").replace(/[-\s]/g, "").toUpperCase();
       let orderData: OrderInfo | null = null;
 
       // 1. Search by customer mobile
@@ -140,32 +164,20 @@ export default function SalesReturnPage() {
           orderData = byName as OrderInfo;
         } else {
           // 3. Match by UUID fragment
-          const { data: allOrders } = await supabase
-            .from("orders")
-            .select("*")
-            .order("created_at", { ascending: false })
-            .limit(300);
-
+          const { data: allOrders } = await supabase.from("orders").select("*").order("created_at", { ascending: false }).limit(300);
           if (allOrders && cleanedId.length >= 4) {
-            const found = allOrders.find((o) =>
-              String(o.id).replace(/-/g, "").toUpperCase().includes(cleanedId)
-            );
+            const found = allOrders.find((o) => String(o.id).replace(/-/g, "").toUpperCase().includes(cleanedId));
             orderData = (found as OrderInfo) ?? null;
           }
         }
       }
 
       if (orderData && orderData.status === "Refunded") {
-        setSearchError("This order has already been refunded.");
-        setSearching(false);
+        setSearchError("ret.alreadyRefunded");
         return;
       }
-
       if (!orderData) {
-        setSearchError(
-          "No matching order found. Enter the Receipt/Order ID, customer name, or phone number."
-        );
-        setSearching(false);
+        setSearchError("ret.notFound");
         return;
       }
 
@@ -173,80 +185,57 @@ export default function SalesReturnPage() {
 
       const { data: orderItems } = await supabase
         .from("order_items")
-        .select(
-          `
-          id,
-          product_id,
-          variant_label,
-          quantity,
-          price,
-          products ( name, image_url, image_color )
-        `
-        )
+        .select("id, product_id, variant_label, quantity, price, products ( name, image_url )")
         .eq("order_id", orderData.id);
 
       if (orderItems) {
+        const ids = orderItems.map((oi) => String(oi.id));
+        const { data: prior } = await supabase.from("returns").select("order_item_id, quantity_returned").in("order_item_id", ids);
+        const returnedMap = new Map<string, number>();
+        for (const r of prior || []) {
+          const k = String(r.order_item_id);
+          returnedMap.set(k, (returnedMap.get(k) || 0) + (Number(r.quantity_returned) || 0));
+        }
         setItems(
           orderItems.map((oi: Record<string, unknown>) => {
-            const prod = oi.products as
-              | { name?: string; image_url?: string; image_color?: string }
-              | null;
+            const prod = oi.products as { name?: string; image_url?: string } | null;
+            const qty = Number(oi.quantity) || 1;
+            const already = Math.min(qty, returnedMap.get(String(oi.id)) || 0);
             return {
               order_item_id: String(oi.id),
               product_id: String(oi.product_id || ""),
               product_name: prod?.name ?? "Product",
               variant_label: oi.variant_label ? String(oi.variant_label) : null,
               image_url: prod?.image_url,
-              image_color: prod?.image_color ?? "bg-gray-100",
-              original_qty: Number(oi.quantity) || 1,
-              return_qty: Number(oi.quantity) || 1,
+              original_qty: qty,
+              returned_qty: already,
+              return_qty: Math.max(1, qty - already),
               unit_price: Number(oi.price) || 0,
-              selected: true,
+              selected: qty - already > 0,
             };
           })
         );
       }
     } catch {
-      setSearchError("Failed to look up order. Please try again.");
+      setSearchError("ret.lookupFailed");
     } finally {
       setSearching(false);
     }
   }, [searchInput, supabase]);
 
   const toggleItem = (idx: number) =>
-    setItems((prev) =>
-      prev.map((it, i) => (i === idx ? { ...it, selected: !it.selected } : it))
-    );
+    setItems((prev) => prev.map((it, i) => (i === idx && it.original_qty - it.returned_qty > 0 ? { ...it, selected: !it.selected } : it)));
 
   const changeQty = (idx: number, delta: number) =>
     setItems((prev) =>
-      prev.map((it, i) => {
-        if (i !== idx) return it;
-        const newQty = Math.max(
-          1,
-          Math.min(it.original_qty, it.return_qty + delta)
-        );
-        return { ...it, return_qty: newQty };
-      })
+      prev.map((it, i) => (i !== idx ? it : { ...it, return_qty: Math.max(1, Math.min(it.original_qty - it.returned_qty, it.return_qty + delta)) }))
     );
 
   // Shared Equation 9 calculation: item_discount_share & item_net_amount
   // Ensures customer never receives back more than they actually paid after discount!
   const returnCalc = useMemo(() => {
-    const orderGrandTotal =
-      order?.grand_total !== undefined && order.grand_total !== null
-        ? order.grand_total
-        : order?.total_amount;
-    const orderDiscount =
-      order?.discount_amount !== undefined && order.discount_amount !== null
-        ? order.discount_amount
-        : order?.discount;
-    const paidCap =
-      order?.paid_amount !== undefined &&
-      order.paid_amount !== null &&
-      order.paid_amount > 0
-        ? order.paid_amount
-        : undefined;
+    const orderGrandTotal = order?.grand_total !== undefined && order.grand_total !== null ? order.grand_total : order?.total_amount;
+    const orderDiscount = order?.discount_amount !== undefined && order.discount_amount !== null ? order.discount_amount : order?.discount;
 
     return calculateReturnTotals({
       items: items.map((it) => ({
@@ -258,59 +247,45 @@ export default function SalesReturnPage() {
       })),
       orderDiscountAmount: orderDiscount,
       orderGrandTotal,
-      orderPaidAmount: paidCap,
       restockingFee: restockingFeeInput,
     });
   }, [items, order, restockingFeeInput]);
 
-  const selectedItems = items.filter((it) => it.selected);
+  // Same rule as the database: what the customer still owes is cancelled first,
+  // only the rest is handed back as cash.
+  const owed = Math.max(0, Number(order?.due_amount) || 0);
+  const credit = returnCalc.totalRefund;
+  const dueCancelled = Math.min(owed, credit);
+  const cashBack = Math.round((credit - dueCancelled) * 100) / 100;
+
+  const selectedItems = items.filter((it) => it.selected && it.original_qty - it.returned_qty > 0);
+  const returnedUnits = selectedItems.reduce((s, it) => s + it.return_qty, 0);
 
   const handleConfirm = async () => {
     if (!order || selectedItems.length === 0 || submitting) return;
     setSubmitting(true);
-
+    setSaveError(null);
     try {
-      const finalRefund = returnCalc.totalRefund;
-
-      await supabase.from("sales_returns").insert([
-        {
-          order_id: order.id,
-          customer_name: order.customer_name || "Walk-in Customer",
-          customer_mobile: order.customer_mobile || "",
-          refund_amount: finalRefund,
-          refund_method: refundMethod,
-          reason,
-          notes,
-          restocked: restockAll,
-          item_count: selectedItems.reduce((s, it) => s + it.return_qty, 0),
-        },
-      ]);
-
-      await supabase
-        .from("orders")
-        .update({ status: "Refunded" })
-        .eq("id", order.id);
-
-      for (const item of selectedItems) {
-        const { error: rpcError } = await supabase.rpc("process_return", {
-          _order_item_id: item.order_item_id,
-          _quantity_returned: item.return_qty,
-          _reason: reason,
-          _restock: restockAll,
-        });
-        if (rpcError) {
-          console.error(
-            "Failed to process return for item",
-            item.order_item_id,
-            rpcError
-          );
-        }
+      const { data, error } = await supabase.rpc("process_sales_return", {
+        _order_id: order.id,
+        _items: selectedItems.map((it) => ({ order_item_id: it.order_item_id, quantity: it.return_qty })),
+        _refund_method: refundMethod,
+        _reason: reason,
+        _notes: notes,
+        _restock: restockAll,
+        _restocking_fee: Number(returnCalc.restockingFee) || 0,
+      });
+      if (error) {
+        const missing = error.code === "PGRST202" || /process_sales_return/.test(error.message || "");
+        setSaveError(missing ? t("ret.notInstalled") : t("ret.saveFailed", { message: error.message }));
+        return;
       }
-
-      setSavedRefundAmount(finalRefund);
+      const res = (data || {}) as { cash_refund?: number; due_reduced?: number };
+      setSavedRefundAmount(Number(res.cash_refund) || 0);
+      setSavedDueReduced(Number(res.due_reduced) || 0);
       setSuccess(true);
     } catch (err) {
-      console.error("Return failed:", err);
+      setSaveError(t("ret.saveFailed", { message: err instanceof Error ? err.message : "" }));
     } finally {
       setSubmitting(false);
     }
@@ -323,419 +298,452 @@ export default function SalesReturnPage() {
     setSearchError("");
     setSuccess(false);
     setSavedRefundAmount(0);
+    setSavedDueReduced(0);
+    setSaveError(null);
     setNotes("");
-    setReason(RETURN_REASONS[0]);
+    setReason(BUILT_IN_REASONS[0].value);
     setRestockingFeeInput("");
+    setRestockAll(true);
+    setRefundMethod("Cash");
   };
 
+  const saveCustomReason = () => {
+    const clean = reasonDraft.trim().slice(0, 60);
+    setAddingReason(false);
+    setReasonDraft("");
+    if (!clean) return;
+    const next = Array.from(new Set([...customReasons, clean])).slice(-20);
+    setCustomReasons(next);
+    setReason(clean);
+    try {
+      localStorage.setItem(CUSTOM_REASONS_KEY, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  };
+
+  const reasonLabel = (value: string) => {
+    const builtIn = BUILT_IN_REASONS.find((r) => r.value === value);
+    return builtIn ? t(builtIn.labelKey) : value;
+  };
+
+  const methodLabel = (m: RefundMethod) => (m === "Cash" ? t("ret.cash") : m === "Card" ? t("ret.card") : t("ret.mobile"));
+
+  /* ── Success screen ── */
   if (success) {
     return (
-      <div className="flex-1 h-full flex items-center justify-center bg-[#faf9f6] p-4 sm:p-6 overflow-y-auto">
-        <div className="bg-white rounded-2xl shadow-lg border border-gray-100 p-6 sm:p-10 max-w-md w-full text-center">
-          <div className="w-16 h-16 bg-emerald-50 rounded-full flex items-center justify-center mx-auto mb-5">
-            <Check className="w-8 h-8 text-emerald-700" />
+      <div className="flex-1 h-full flex items-center justify-center bg-[#f6f4f0] p-4 sm:p-6 overflow-y-auto">
+        <div className="bg-white rounded-2xl border border-[#ebe7e0] p-6 sm:p-10 max-w-md w-full text-center">
+          <div className="w-16 h-16 bg-[#e7f3ea] rounded-full flex items-center justify-center mx-auto mb-5">
+            <Check className="w-8 h-8 text-[#2f7d4f]" />
           </div>
-          <h2 className="text-2xl font-black text-gray-900 mb-1.5">
-            Return Processed
-          </h2>
-          <p className="text-sm text-gray-500 mb-1">
-            Order {order && shortId(order.id)} has been refunded.
-          </p>
-          <p className="text-3xl font-black text-gray-900 my-5">
-            ৳{formatBDT(savedRefundAmount)}
-          </p>
-          <p className="text-xs text-gray-500 mb-7">
-            Refund via{" "}
-            <span className="font-bold text-gray-800">{refundMethod}</span> •{" "}
-            {reason}
-          </p>
-          <button
-            type="button"
-            onClick={handleReset}
-            className="w-full min-h-[48px] py-3 bg-gray-900 text-white font-bold rounded-xl hover:bg-gray-800 transition-colors"
-          >
-            Process Another Return
-          </button>
+          <h2 className="font-display text-2xl font-bold text-gray-900 mb-1.5">{t("ret.doneTitle")}</h2>
+          <p className="text-sm text-gray-500 mb-1">{t("ret.doneDesc", { id: order ? shortId(order.id) : "" })}</p>
+          <p className="font-display text-4xl font-bold text-gray-900 my-5">{taka(savedRefundAmount)}</p>
+          {savedDueReduced > 0 && <p className="text-sm font-semibold text-[#2f7d4f] -mt-2 mb-3">{t("ret.doneDue", { amount: taka(savedDueReduced) })}</p>}
+          <p className="text-xs text-gray-500 mb-7">{t("ret.doneVia", { method: methodLabel(refundMethod), reason: reasonLabel(reason) })}</p>
+          <div className="flex flex-col sm:flex-row gap-2">
+            <button
+              type="button"
+              onClick={handleReset}
+              className="flex-1 min-h-[48px] rounded-xl text-white font-bold inline-flex items-center justify-center gap-2"
+              style={{ background: ACCENT }}
+            >
+              <RotateCcw className="w-4 h-4" />
+              {t("ret.another")}
+            </button>
+            <Link href="/dashboard/pos" className="flex-1 min-h-[48px] rounded-xl border border-[#ebe7e0] font-bold text-gray-900 inline-flex items-center justify-center hover:bg-gray-50">
+              {t("ret.goPos")}
+            </Link>
+          </div>
         </div>
       </div>
     );
   }
 
-  const orderDisplayTotal =
-    order?.grand_total !== undefined &&
-    order.grand_total !== null &&
-    order.grand_total > 0
-      ? order.grand_total
-      : order?.total_amount ?? 0;
+  const paidTotal =
+    order?.paid_amount !== undefined && order.paid_amount !== null && order.paid_amount > 0
+      ? order.paid_amount
+      : order?.grand_total !== undefined && order.grand_total !== null && order.grand_total > 0
+        ? order.grand_total
+        : order?.total_amount ?? 0;
+
+  const canConfirm = Boolean(order) && selectedItems.length > 0 && !submitting;
+
+  const methodPicker = (
+    <div className="grid grid-cols-3 gap-1 bg-[#f1efea] rounded-xl p-1">
+      {(["Cash", "Card", "Mobile"] as RefundMethod[]).map((m) => (
+        <button
+          key={m}
+          type="button"
+          onClick={() => setRefundMethod(m)}
+          className={`h-10 rounded-lg text-sm font-bold ${refundMethod === m ? "bg-white text-gray-900 shadow-sm" : "text-gray-600 hover:text-gray-900"}`}
+        >
+          {methodLabel(m)}
+        </button>
+      ))}
+    </div>
+  );
+
+  const restockToggle = (
+    <div className="flex items-center justify-between gap-3 rounded-xl border border-[#ebe7e0] px-3.5 py-3">
+      <div>
+        <p className="text-sm font-bold text-gray-900">{t("ret.putBack")}</p>
+        <p className="text-[11px] text-gray-500">{t("ret.putBackHint")}</p>
+      </div>
+      <Toggle on={restockAll} onChange={setRestockAll} label={t("ret.putBack")} />
+    </div>
+  );
+
+  const feeInput = (
+    <div className="relative w-28">
+      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs text-gray-400">৳</span>
+      <input
+        inputMode="decimal"
+        value={restockingFeeInput}
+        onChange={(e) => setRestockingFeeInput(e.target.value)}
+        placeholder="0.00"
+        aria-label={t("ret.restockingFee")}
+        className="h-10 w-full pl-7 pr-3 rounded-xl border border-[#ebe7e0] bg-white text-right text-sm tabular-nums outline-none focus:border-gray-400"
+      />
+    </div>
+  );
 
   return (
-    <div className="flex-1 h-full overflow-y-auto bg-[#faf9f6] no-scrollbar">
-      {/* Top Bar */}
-      <div className="bg-white border-b border-gray-100 px-4 sm:px-6 py-4 flex items-center justify-between gap-3 sticky top-0 z-10">
-        <div className="min-w-0">
-          <h1 className="text-lg sm:text-xl font-black text-gray-900 truncate">
-            Sales Returns
-          </h1>
-          <p className="text-xs text-gray-500 font-medium truncate">
-            {order
-              ? `${shortId(order.id)} • ${order.customer_name || "Walk-in"}`
-              : "Look up an order to calculate net refund"}
-          </p>
-        </div>
-        <Link
-          href="/dashboard/pos"
-          className="min-h-[44px] px-4 py-2 bg-gray-900 text-white rounded-xl text-xs sm:text-sm font-bold flex items-center gap-1.5 hover:bg-gray-800 transition-colors shrink-0"
-        >
-          <Plus className="w-4 h-4" />
-          <span>New Sale</span>
-        </Link>
+    <div className="flex-1 h-full overflow-y-auto bg-[#f6f4f0] no-scrollbar flex flex-col">
+      {/* Mobile page bar */}
+      <div className="lg:hidden sticky top-0 z-10 bg-white border-b border-[#ebe7e0] h-12 px-2 flex items-center justify-between">
+        <button type="button" onClick={() => router.back()} aria-label={t("ret.back")} className="w-10 h-10 rounded-xl flex items-center justify-center text-gray-800">
+          <ChevronLeft className="w-5 h-5" />
+        </button>
+        <h1 className="font-display text-base font-bold text-gray-900">{t("ret.title")}</h1>
+        <button type="button" onClick={handleReset} className="h-10 px-3 text-sm font-bold text-gray-600">
+          {t("ret.clear")}
+        </button>
       </div>
 
-      <div className="p-4 sm:p-6 lg:p-8 flex flex-col lg:flex-row gap-5">
-        {/* Left Panel */}
-        <div className="flex-1 space-y-5 min-w-0">
-          {/* Search */}
-          <div className="bg-white rounded-2xl border border-gray-200/80 p-4 sm:p-6">
-            <label className="block text-xs font-bold uppercase tracking-wider text-gray-500 mb-2.5">
-              Receipt ID, Customer Name, or Mobile
-            </label>
-            <div className="flex flex-col sm:flex-row gap-2.5">
-              <div className="relative flex-1">
-                <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-                <input
-                  type="text"
-                  value={searchInput}
-                  onChange={(e) => setSearchInput(e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && handleFindOrder()}
-                  placeholder="Receipt ID, name, or phone..."
-                  className="w-full min-h-[46px] pl-10 pr-4 py-2.5 bg-[#f3f0ea] rounded-xl text-sm text-gray-900 placeholder:text-gray-400 focus:outline-none focus:bg-white focus:ring-2 focus:ring-gray-900"
-                />
-              </div>
-              <button
-                type="button"
-                onClick={handleFindOrder}
-                disabled={searching || !searchInput.trim()}
-                className="min-h-[46px] px-6 py-2.5 bg-gray-900 text-white rounded-xl text-sm font-bold hover:bg-gray-800 transition-colors disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
-              >
-                {searching ? "Searching..." : "Find Order"}
-              </button>
-            </div>
-
-            {searchError && (
-              <div className="mt-3 flex items-start gap-2 text-xs sm:text-sm text-red-600 font-semibold">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{searchError}</span>
-              </div>
-            )}
-
-            {order && (
-              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 bg-[#f3f0ea] rounded-xl px-4 py-3">
-                <div className="flex flex-wrap items-center gap-3 text-xs sm:text-sm">
-                  <span className="font-bold text-gray-900 flex items-center gap-1.5">
-                    <Receipt className="w-4 h-4 text-gray-500" />
-                    {shortId(order.id)}
-                  </span>
-                  <span className="text-gray-600 flex items-center gap-1">
-                    <Calendar className="w-3.5 h-3.5 text-gray-400" />
-                    {formatDate(order.created_at)}
-                  </span>
-                  <span className="text-gray-600 flex items-center gap-1">
-                    <User className="w-3.5 h-3.5 text-gray-400" />
-                    {order.customer_name || "Walk-in"}
-                  </span>
-                </div>
-                <span className="text-sm font-black text-gray-900">
-                  Paid Total: ৳{formatBDT(orderDisplayTotal)}
-                </span>
-              </div>
-            )}
+      <div className="flex-1 w-full max-w-[1180px] mx-auto px-4 sm:px-6 lg:px-8 py-4 lg:py-7 space-y-4 lg:space-y-5">
+        {/* Desktop header */}
+        <div className="hidden lg:flex items-start justify-between gap-3">
+          <div>
+            <h1 className="font-display text-[30px] font-bold text-gray-900 leading-tight">{t("ret.title")}</h1>
+            <p className="text-[13px] text-gray-500 mt-0.5">{t("ret.subtitle")}</p>
           </div>
+          <Link href="/dashboard/pos" className="h-10 px-4 rounded-xl bg-white border border-[#ebe7e0] text-sm font-bold text-gray-900 inline-flex items-center gap-1.5 hover:bg-gray-50">
+            <Plus className="w-4 h-4" />
+            {t("ret.newSale")}
+          </Link>
+        </div>
 
-          {/* Select Items */}
-          {order && items.length > 0 && (
-            <div className="bg-white rounded-2xl border border-gray-200/80 p-4 sm:p-6">
-              <h2 className="text-base font-bold text-gray-900 mb-4">
-                Select Items to Return
-              </h2>
-              <div className="space-y-3">
-                {items.map((item, idx) => {
-                  const calcItem = returnCalc.items[idx];
-                  const hasDiscountShare =
-                    (calcItem?.itemDiscountShare ?? 0) > 0;
+        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)] gap-4 lg:gap-5 items-start">
+          <div className="space-y-4 min-w-0">
+            {/* 1. Find the order */}
+            <section className="bg-white rounded-2xl border border-[#ebe7e0] p-4 sm:p-5">
+              <div className="flex items-center gap-2.5">
+                <StepBadge n={1} done={Boolean(order)} />
+                <h2 className="font-display text-base sm:text-lg font-bold text-gray-900">{t("ret.findTitle")}</h2>
+              </div>
+              <form
+                className="flex gap-2 mt-4"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleFindOrder();
+                }}
+              >
+                <div className="relative flex-1">
+                  <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    value={searchInput}
+                    onChange={(e) => setSearchInput(e.target.value)}
+                    placeholder={t("ret.searchPlaceholder")}
+                    className="h-11 w-full pl-9 pr-3 rounded-xl bg-[#f6f4f0] border border-transparent text-sm outline-none focus:bg-white focus:border-gray-300"
+                  />
+                </div>
+                <button type="submit" disabled={searching || !searchInput.trim()} className="h-11 px-4 rounded-xl bg-gray-900 text-white text-sm font-bold inline-flex items-center gap-1.5 disabled:opacity-50">
+                  {searching && <Loader2 className="w-4 h-4 animate-spin" />}
+                  <span className="hidden sm:inline">{t("ret.findOrder")}</span>
+                  <span className="sm:hidden">{t("ret.find")}</span>
+                </button>
+              </form>
+              {searchError && <p role="alert" className="mt-3 text-sm text-red-700 bg-red-50 border border-red-100 rounded-xl px-3 py-2">{t(searchError)}</p>}
+              {order && (
+                <div className="mt-3 rounded-xl bg-[#fbeae2] border border-[#f3cdbd] p-3.5 flex items-center gap-3">
+                  <span className="hidden sm:flex w-9 h-9 rounded-lg bg-white items-center justify-center shrink-0" style={{ color: ACCENT }}>
+                    <ReceiptText className="w-4 h-4" />
+                  </span>
+                  <div className="flex-1 min-w-0">
+                    <p className="font-mono text-[13px] font-bold text-gray-900">{shortId(order.id)}</p>
+                    <p className="text-[11px] text-gray-600 truncate">
+                      {formatDate(order.created_at)} · {order.customer_name || "Walk-in"}
+                    </p>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-[11px] text-[#9a3f1e]">{t("ret.paidTotal")}</p>
+                    <p className="font-display text-lg font-bold text-gray-900">{taka(paidTotal)}</p>
+                  </div>
+                </div>
+              )}
+            </section>
 
-                  return (
-                    <div
-                      key={item.order_item_id}
-                      className={`p-3.5 rounded-2xl border-2 transition-all ${
-                        item.selected
-                          ? "border-gray-200 bg-white"
-                          : "border-gray-100 bg-gray-50 opacity-65"
-                      }`}
-                    >
-                      <div className="flex items-start gap-3">
+            {/* 2. What's coming back */}
+            <section className={`bg-white rounded-2xl border border-[#ebe7e0] p-4 sm:p-5 ${order ? "" : "opacity-60"}`}>
+              <div className="flex items-center gap-2.5">
+                <StepBadge n={2} />
+                <h2 className="font-display text-base sm:text-lg font-bold text-gray-900">{t("ret.comingBackTitle")}</h2>
+              </div>
+              {!order ? (
+                <p className="mt-3 text-sm text-gray-500">{t("ret.findFirst")}</p>
+              ) : (
+                <div className="mt-4 space-y-2.5">
+                  {items.map((item, idx) => {
+                    const calcItem = returnCalc.items[idx];
+                    return (
+                      <div
+                        key={item.order_item_id}
+                        className={`flex items-center gap-3 rounded-xl border p-3 transition-colors ${
+                          item.selected ? "border-[#c4552c] bg-white" : "border-[#ebe7e0] bg-[#faf8f5] opacity-70"
+                        }`}
+                      >
                         <button
                           type="button"
                           onClick={() => toggleItem(idx)}
-                          className="w-11 h-11 -m-1.5 flex items-center justify-center shrink-0"
-                          aria-label={`Select ${item.product_name}`}
-                        >
-                          {item.selected ? (
-                            <CheckSquare className="w-5 h-5 text-gray-900" />
-                          ) : (
-                            <Square className="w-5 h-5 text-gray-300" />
-                          )}
-                        </button>
-
-                        <div
-                          className={`w-12 h-12 rounded-xl shrink-0 overflow-hidden flex items-center justify-center ${
-                            item.image_color || "bg-gray-100"
+                          aria-label={t("ret.selectItem", { name: item.product_name })}
+                          aria-pressed={item.selected}
+                          className={`w-6 h-6 rounded-md border-2 flex items-center justify-center shrink-0 ${
+                            item.selected ? "border-[#c4552c] bg-[#c4552c] text-white" : "border-gray-300 bg-white"
                           }`}
                         >
+                          {item.selected && <Check className="w-4 h-4" strokeWidth={3} />}
+                        </button>
+                        <span className="hidden sm:flex w-9 h-9 rounded-lg bg-[#f1efea] items-center justify-center shrink-0 overflow-hidden">
                           {item.image_url ? (
-                            <img
-                              src={item.image_url}
-                              alt={item.product_name}
-                              className="w-full h-full object-cover"
-                            />
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img src={item.image_url} alt="" className="w-full h-full object-cover" />
                           ) : (
-                            <Package className="w-5 h-5 text-gray-400" />
+                            <Package className="w-4 h-4 text-gray-500" />
                           )}
-                        </div>
-
+                        </span>
                         <div className="flex-1 min-w-0">
-                          <p className="text-sm font-bold text-gray-900 leading-snug">
+                          <p className="text-sm font-bold text-gray-900 truncate">
                             {item.product_name}
-                            {item.variant_label
-                              ? ` (${item.variant_label})`
-                              : ""}
+                            {item.variant_label ? <span className="font-medium text-gray-500"> · {item.variant_label}</span> : null}
                           </p>
-                          <p className="text-xs text-gray-500 mt-0.5">
-                            Purchased: {item.original_qty} × ৳
-                            {formatBDT(item.unit_price)}
+                          <p className="text-[11px] text-gray-500">
+                            {t("ret.bought", { qty: item.original_qty, price: taka(item.unit_price) })}
+                            {item.returned_qty > 0 && (
+                              <span className="font-semibold text-[#9a3f1e]">
+                                {" · "}
+                                {item.returned_qty >= item.original_qty
+                                  ? t("ret.allReturned")
+                                  : t("ret.leftToReturn", { count: item.original_qty - item.returned_qty, total: item.original_qty })}
+                              </span>
+                            )}
                           </p>
-                          {hasDiscountShare && (
-                            <p className="text-[11px] font-semibold text-emerald-700 mt-0.5">
-                              Discount share deducted: -৳
-                              {formatBDT(calcItem.itemDiscountShare)}
-                            </p>
-                          )}
                         </div>
-                      </div>
-
-                      <div className="flex items-center justify-between gap-3 mt-3 pt-2.5 border-t border-gray-100">
-                        <div className="flex items-center bg-[#f3f0ea] rounded-xl p-0.5">
+                        <div className="flex items-center rounded-lg border border-[#ebe7e0]">
                           <button
                             type="button"
                             onClick={() => changeQty(idx, -1)}
                             disabled={!item.selected || item.return_qty <= 1}
-                            aria-label="Decrease return quantity"
-                            className="w-11 h-11 flex items-center justify-center rounded-lg hover:bg-white transition-colors disabled:opacity-30"
+                            aria-label="−"
+                            className="w-8 h-9 flex items-center justify-center text-gray-600 disabled:opacity-30"
                           >
-                            <Minus className="w-4 h-4 text-gray-800" />
+                            <Minus className="w-3.5 h-3.5" />
                           </button>
-                          <span className="w-10 text-center text-sm font-bold text-gray-900">
-                            {item.return_qty}
-                          </span>
+                          <span className="w-7 text-center text-sm font-bold tabular-nums">{item.return_qty}</span>
                           <button
                             type="button"
                             onClick={() => changeQty(idx, 1)}
-                            disabled={
-                              !item.selected ||
-                              item.return_qty >= item.original_qty
-                            }
-                            aria-label="Increase return quantity"
-                            className="w-11 h-11 flex items-center justify-center rounded-lg hover:bg-white transition-colors disabled:opacity-30"
+                            disabled={!item.selected || item.return_qty >= item.original_qty - item.returned_qty}
+                            aria-label="+"
+                            className="w-8 h-9 flex items-center justify-center text-gray-600 disabled:opacity-30"
                           >
-                            <Plus className="w-4 h-4 text-gray-800" />
+                            <Plus className="w-3.5 h-3.5" />
                           </button>
                         </div>
-
-                        <div className="text-right">
-                          <p className="text-base font-extrabold text-gray-900">
-                            ৳
-                            {formatBDT(calcItem?.refundForReturnedQty ?? 0)}
-                          </p>
-                          <p className="text-[11px] text-gray-400">
-                            Net refundable
-                          </p>
-                        </div>
+                        <span className="hidden sm:block w-24 text-right font-display text-sm font-bold tabular-nums">
+                          {item.selected ? taka(calcItem?.refundForReturnedQty ?? 0) : "—"}
+                        </span>
                       </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* Reason & Notes */}
-          {order && (
-            <div className="bg-white rounded-2xl border border-gray-200/80 p-4 sm:p-6">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-bold uppercase tracking-wider text-gray-500 mb-2">
-                    Return Reason
-                  </label>
-                  <select
-                    value={reason}
-                    onChange={(e) => setReason(e.target.value)}
-                    className="w-full min-h-[46px] px-4 py-2.5 bg-[#f3f0ea] rounded-xl text-sm font-semibold text-gray-900 focus:outline-none focus:ring-2 focus:ring-gray-900"
-                  >
-                    {RETURN_REASONS.map((r) => (
-                      <option key={r} value={r}>
-                        {r}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-bold uppercase tracking-wider text-gray-500 mb-2">
-                    Notes (Optional)
-                  </label>
-                  <input
-                    type="text"
-                    value={notes}
-                    onChange={(e) => setNotes(e.target.value)}
-                    placeholder="Condition or size exchange details..."
-                    className="w-full min-h-[46px] px-4 py-2.5 bg-[#f3f0ea] rounded-xl text-sm text-gray-900 placeholder:text-gray-400 focus:outline-none focus:bg-white focus:ring-2 focus:ring-gray-900"
-                  />
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Right Panel: Refund Summary (NO TAX LINE) */}
-        <div className="w-full lg:w-84 shrink-0">
-          <div className="bg-white rounded-2xl border border-gray-200/80 p-5 sm:p-6 lg:sticky lg:top-24">
-            <h2 className="text-base font-black text-gray-900 mb-5">
-              Refund Summary
-            </h2>
-
-            <div className="space-y-3 mb-5">
-              <div className="flex justify-between text-sm text-gray-600 font-medium">
-                <span>Item Gross Value</span>
-                <span className="text-gray-900 font-bold">
-                  ৳{formatBDT(returnCalc.grossReturnSubtotal)}
-                </span>
-              </div>
-
-              {returnCalc.discountAdjustment > 0 && (
-                <div className="flex justify-between text-sm text-emerald-700 font-medium">
-                  <span>Order Discount Share</span>
-                  <span className="font-bold">
-                    -৳{formatBDT(returnCalc.discountAdjustment)}
-                  </span>
+                    );
+                  })}
                 </div>
               )}
+            </section>
 
-              <div className="flex justify-between text-sm text-gray-800 font-semibold pt-2 border-t border-gray-100">
-                <span>Net Paid Value</span>
-                <span className="font-extrabold">
-                  ৳{formatBDT(returnCalc.netItemsRefund)}
-                </span>
+            {/* 3. Reason */}
+            <section className={`bg-white rounded-2xl border border-[#ebe7e0] p-4 sm:p-5 ${order ? "" : "opacity-60"}`}>
+              <div className="flex items-center gap-2.5">
+                <StepBadge n={3} />
+                <h2 className="font-display text-base sm:text-lg font-bold text-gray-900">
+                  <span className="hidden sm:inline">{t("ret.reasonTitle")}</span>
+                  <span className="sm:hidden">{t("ret.reasonShort")}</span>
+                </h2>
               </div>
-
-              <div className="flex justify-between items-center text-sm text-gray-600 font-medium pt-1">
-                <span>Restocking Fee</span>
-                <div className="flex items-center gap-1">
-                  <span className="text-gray-400 text-xs font-bold">৳</span>
-                  <input
-                    type="text"
-                    inputMode="decimal"
-                    value={restockingFeeInput}
-                    onChange={(e) => setRestockingFeeInput(e.target.value)}
-                    placeholder="0.00"
-                    className="w-24 min-h-[40px] text-right text-sm font-bold text-gray-900 bg-gray-50 border border-gray-200 rounded-xl px-2.5 py-1.5 focus:outline-none focus:border-gray-900"
-                  />
-                </div>
-              </div>
-            </div>
-
-            <div className="border-t border-gray-200 pt-4 mb-5">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-gray-500 mb-1">
-                Total Refund Amount
-              </p>
-              <p className="text-3xl font-black text-gray-900">
-                ৳{formatBDT(returnCalc.totalRefund)}
-              </p>
-            </div>
-
-            {/* Refund Method */}
-            <div className="mb-5">
-              <p className="text-xs font-bold uppercase tracking-wider text-gray-500 mb-2.5">
-                Refund Method
-              </p>
-              <div className="grid grid-cols-3 gap-2">
-                {(["Cash", "Card", "Mobile"] as RefundMethod[]).map((m) => (
+              <div className="flex flex-wrap gap-2 mt-4">
+                {[...BUILT_IN_REASONS.map((r) => r.value), ...customReasons].map((value) => (
                   <button
-                    key={m}
+                    key={value}
                     type="button"
-                    onClick={() => setRefundMethod(m)}
-                    className={`min-h-[48px] py-2 rounded-xl text-xs font-bold border-2 flex flex-col items-center justify-center gap-1 transition-all ${
-                      refundMethod === m
-                        ? "border-gray-900 bg-gray-900 text-white"
-                        : "border-gray-200 bg-white text-gray-700 hover:bg-gray-50"
+                    onClick={() => setReason(value)}
+                    className={`h-9 px-3.5 rounded-full border text-xs font-bold transition-colors ${
+                      reason === value ? "bg-[#fbeae2] border-[#c4552c] text-[#9a3f1e]" : "border-[#e2ddd4] text-gray-800 hover:bg-[#faf8f5]"
                     }`}
                   >
-                    {m === "Cash" && <Banknote className="w-4 h-4" />}
-                    {m === "Card" && <CreditCard className="w-4 h-4" />}
-                    {m === "Mobile" && <Smartphone className="w-4 h-4" />}
-                    <span>{m}</span>
+                    {reasonLabel(value)}
                   </button>
                 ))}
+                {addingReason ? (
+                  <form
+                    className="flex items-center gap-1.5"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      saveCustomReason();
+                    }}
+                  >
+                    <input
+                      autoFocus
+                      value={reasonDraft}
+                      onChange={(e) => setReasonDraft(e.target.value)}
+                      onBlur={() => !reasonDraft.trim() && setAddingReason(false)}
+                      placeholder={t("ret.newReasonPlaceholder")}
+                      maxLength={60}
+                      className="h-9 w-44 px-3 rounded-full border border-gray-300 text-xs outline-none"
+                    />
+                    <button type="submit" className="h-9 px-3 rounded-full bg-gray-900 text-white text-xs font-bold">
+                      {t("ret.addReasonSave")}
+                    </button>
+                  </form>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setAddingReason(true)}
+                    className="h-9 px-3.5 rounded-full border border-dashed border-gray-300 text-xs font-bold text-gray-700 inline-flex items-center gap-1 hover:bg-[#faf8f5]"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    {t("ret.addReason")}
+                  </button>
+                )}
               </div>
-            </div>
-
-            {/* Restock Toggle */}
-            <button
-              type="button"
-              onClick={() => setRestockAll(!restockAll)}
-              className="w-full min-h-[52px] mb-5 flex items-center justify-between bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-left hover:bg-gray-100 transition-colors"
-            >
-              <div>
-                <p className="text-sm font-bold text-gray-900">
-                  Restock Inventory
-                </p>
-                <p className="text-[11px] text-gray-500">
-                  Add returned items back to stock
-                </p>
-              </div>
-              <div
-                className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors shrink-0 ${
-                  restockAll ? "bg-gray-900" : "bg-gray-300"
-                }`}
-              >
-                <span
-                  className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                    restockAll ? "translate-x-6" : "translate-x-1"
-                  }`}
+              <label className="block mt-4">
+                <span className="hidden sm:block text-xs font-bold text-gray-700 mb-1.5">
+                  {t("ret.notes")} <span className="font-normal text-gray-400">{t("ret.optional")}</span>
+                </span>
+                <textarea
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  rows={3}
+                  placeholder={t("ret.notesPlaceholder")}
+                  className="hidden sm:block w-full px-3 py-2.5 rounded-xl bg-[#f6f4f0] border border-transparent text-sm outline-none focus:bg-white focus:border-gray-300 resize-y"
                 />
-              </div>
-            </button>
+                <textarea
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  rows={2}
+                  placeholder={t("ret.notesShort")}
+                  aria-label={t("ret.notes")}
+                  className="sm:hidden w-full px-3 py-2.5 rounded-xl bg-[#f6f4f0] border border-transparent text-sm outline-none focus:bg-white focus:border-gray-300"
+                />
+              </label>
+            </section>
 
+            {/* 4. Refund (mobile) */}
+            <section className={`lg:hidden bg-white rounded-2xl border border-[#ebe7e0] p-4 ${order ? "" : "opacity-60"}`}>
+              <div className="flex items-center gap-2.5">
+                <StepBadge n={4} />
+                <h2 className="font-display text-base font-bold text-gray-900">{t("ret.refundTitle")}</h2>
+              </div>
+              <div className="mt-4 space-y-3">
+                <div className="flex items-center justify-between text-sm">
+                  <span className="text-gray-600">{t("ret.itemValue")}</span>
+                  <span className="font-bold tabular-nums">{taka(returnCalc.netItemsRefund)}</span>
+                </div>
+                <div className="flex items-center justify-between text-sm">
+                  <span className="text-gray-600">{t("ret.restockingFee")}</span>
+                  {feeInput}
+                </div>
+                {dueCancelled > 0 && (
+                  <div className="flex items-center justify-between text-sm">
+                    <span className="text-gray-600">{t("ret.dueCancelled")}</span>
+                    <span className="font-bold tabular-nums text-[#2f7d4f]">−{taka(dueCancelled)}</span>
+                  </div>
+                )}
+                <p className="text-xs font-bold text-gray-700 pt-1">{t("ret.refundMethod")}</p>
+                {methodPicker}
+                {restockToggle}
+              </div>
+            </section>
+          </div>
+
+          {/* Refund panel (desktop) */}
+          <aside className="hidden lg:block bg-white rounded-2xl border border-[#ebe7e0] p-5 sticky top-6">
+            <h2 className="font-display text-lg font-bold text-gray-900">{t("ret.refundTitle")}</h2>
+            <dl className="mt-4 space-y-2.5 text-sm">
+              <div className="flex justify-between">
+                <dt className="text-gray-600">{t("ret.itemsReturned")}</dt>
+                <dd className="font-bold tabular-nums">{returnedUnits}</dd>
+              </div>
+              <div className="flex justify-between">
+                <dt className="text-gray-600">{t("ret.itemValueAfter")}</dt>
+                <dd className="font-bold tabular-nums">{taka(returnCalc.netItemsRefund)}</dd>
+              </div>
+              {returnCalc.discountAdjustment > 0 && (
+                <p className="text-[11px] text-gray-500 text-right">{t("ret.discountShare", { amount: taka(returnCalc.discountAdjustment) })}</p>
+              )}
+              <div className="flex items-center justify-between">
+                <dt className="text-gray-600">{t("ret.restockingFee")}</dt>
+                <dd>{feeInput}</dd>
+              </div>
+              {dueCancelled > 0 && (
+                <div className="flex justify-between">
+                  <dt className="text-gray-600">{t("ret.dueCancelled")}</dt>
+                  <dd className="font-bold tabular-nums text-[#2f7d4f]">−{taka(dueCancelled)}</dd>
+                </div>
+              )}
+            </dl>
+            {owed > 0 && <p className="mt-3 text-[11px] text-amber-800 bg-amber-50 border border-amber-100 rounded-lg px-2.5 py-1.5">{t("ret.customerOwes", { amount: taka(owed) })}</p>}
+            <div className="mt-4 rounded-xl bg-[#fbeae2] border border-[#f3cdbd] p-4">
+              <p className="text-xs font-semibold text-[#9a3f1e]">{owed > 0 ? t("ret.cashBack") : t("ret.refundToCustomer")}</p>
+              <p className="font-display text-3xl font-bold text-gray-900 mt-1">{taka(cashBack)}</p>
+            </div>
+            <p className="text-xs font-bold text-gray-700 mt-4 mb-2">{t("ret.refundMethod")}</p>
+            {methodPicker}
+            <div className="mt-3">{restockToggle}</div>
             <button
               type="button"
               onClick={handleConfirm}
-              disabled={
-                !order || selectedItems.length === 0 || submitting
-              }
-              className="w-full min-h-[48px] py-3.5 bg-gray-900 text-white font-bold rounded-xl flex items-center justify-center gap-2 hover:bg-gray-800 transition-colors disabled:opacity-40 disabled:cursor-not-allowed mb-2.5 shadow-md"
+              disabled={!canConfirm}
+              className="mt-4 w-full h-12 rounded-xl text-white font-bold inline-flex items-center justify-center gap-2 disabled:opacity-50"
+              style={{ background: ACCENT }}
             >
-              <RotateCcw className="w-4 h-4" />
-              <span>{submitting ? "Processing..." : "Confirm Return"}</span>
+              {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <RotateCcw className="w-4 h-4" />}
+              {submitting ? t("ret.processing") : t("ret.confirm")}
             </button>
-
-            {order && (
-              <button
-                type="button"
-                onClick={handleReset}
-                className="w-full min-h-[44px] py-2.5 bg-white border border-gray-200 text-gray-600 font-semibold rounded-xl hover:bg-gray-50 transition-colors text-sm"
-              >
-                Clear
-              </button>
-            )}
-          </div>
+            {saveError && <p role="alert" className="mt-3 text-xs text-red-700 bg-red-50 border border-red-100 rounded-lg px-3 py-2">{saveError}</p>}
+            <button type="button" onClick={handleReset} className="mt-2 w-full h-10 text-sm font-bold text-gray-700 hover:text-gray-900">
+              {t("ret.clearStart")}
+            </button>
+          </aside>
         </div>
+      </div>
+
+      {saveError && <p role="alert" className="lg:hidden mx-4 mb-2 text-xs text-red-700 bg-red-50 border border-red-100 rounded-lg px-3 py-2">{saveError}</p>}
+      {/* Mobile sticky confirm bar */}
+      <div className="lg:hidden sticky bottom-0 z-10 bg-white border-t border-[#ebe7e0] px-4 py-3 flex items-center justify-between gap-3">
+        <div>
+          <p className="text-[11px] text-gray-500">{owed > 0 ? t("ret.cashBack") : t("ret.refundToCustomer")}</p>
+          <p className="font-display text-xl font-bold text-gray-900 tabular-nums">{taka(cashBack)}</p>
+        </div>
+        <button
+          type="button"
+          onClick={handleConfirm}
+          disabled={!canConfirm}
+          className="h-12 px-5 rounded-xl text-white font-bold inline-flex items-center gap-2 disabled:opacity-50"
+          style={{ background: ACCENT }}
+        >
+          {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <RotateCcw className="w-4 h-4" />}
+          {submitting ? t("ret.processing") : t("ret.confirm")}
+        </button>
       </div>
     </div>
   );

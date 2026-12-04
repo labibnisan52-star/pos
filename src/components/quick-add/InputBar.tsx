@@ -1,7 +1,10 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { Camera, ImagePlus, SendHorizontal } from "lucide-react";
+import { Camera, ImagePlus, Plus } from "lucide-react";
+import { useTranslation } from "@/lib/i18n";
+
+const LOCALE = "en" as const;
 
 const CAMERA_MAX_DIM = 640;
 const CAMERA_JPEG_QUALITY = 0.45;
@@ -64,10 +67,15 @@ async function compressCameraImage(file: File): Promise<File> {
 interface InputBarProps {
   onPickImages: (files: FileList | File[]) => void;
   onSend: (text: string) => "ok" | "invalid";
+  text: string;
+  onTextChange: (text: string) => void;
+  /** Category picker rendered at the start of the composer. */
+  category: React.ReactNode;
 }
 
-export default function InputBar({ onPickImages, onSend }: InputBarProps) {
-  const [text, setText] = useState("");
+/** Floating composer: category, camera, gallery, one-line input and Add. */
+export default function InputBar({ onPickImages, onSend, text, onTextChange, category }: InputBarProps) {
+  const { t } = useTranslation(LOCALE);
   const [isCapturing, setIsCapturing] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const cameraRef = useRef<HTMLInputElement>(null);
@@ -103,69 +111,84 @@ export default function InputBar({ onPickImages, onSend }: InputBarProps) {
     const value = text.trim();
     if (!value) return;
     onSend(value);
-    setText("");
+    onTextChange("");
   };
 
-  return (
-    <div className="shrink-0 border-t border-gray-100 bg-white pb-[env(safe-area-inset-bottom)]">
-      <div className="mx-auto w-full max-w-2xl px-4 py-3">
-        <form onSubmit={handleSubmit} className="flex items-center gap-2">
-          <input
-            ref={fileRef}
-            type="file"
-            accept="image/*"
-            multiple
-            onChange={handlePick}
-            className="hidden"
-          />
-          <input
-            ref={cameraRef}
-            type="file"
-            accept="image/*"
-            capture="environment"
-            onChange={handleCameraCapture}
-            className="hidden"
-          />
-          <button
-            type="button"
-            onClick={() => cameraRef.current?.click()}
-            disabled={isCapturing}
-            aria-label="Take low quality photo"
-            title="Camera (Low Quality)"
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-gray-500 hover:bg-gray-100 disabled:opacity-40"
-          >
-            <Camera className="h-5 w-5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => fileRef.current?.click()}
-            aria-label="Add images"
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-gray-500 hover:bg-gray-100"
-          >
-            <ImagePlus className="h-5 w-5" />
-          </button>
+  const iconBtn =
+    "flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-gray-600 hover:bg-[#f6f4f0] disabled:opacity-40";
 
+  const mediaButtons = (
+    <>
+      <button
+        type="button"
+        onClick={() => cameraRef.current?.click()}
+        disabled={isCapturing}
+        aria-label={t("qa.camera")}
+        title={t("qa.camera")}
+        className={iconBtn}
+      >
+        <Camera className="h-[18px] w-[18px]" />
+      </button>
+      <button
+        type="button"
+        onClick={() => fileRef.current?.click()}
+        aria-label={t("qa.gallery")}
+        title={t("qa.gallery")}
+        className={iconBtn}
+      >
+        <ImagePlus className="h-[18px] w-[18px]" />
+      </button>
+    </>
+  );
+
+  return (
+    <div className="shrink-0 px-0 pb-[env(safe-area-inset-bottom)] md:px-6 md:pb-6">
+      <form
+        onSubmit={handleSubmit}
+        className="mx-auto w-full max-w-[600px] border-t border-[#ebe7e0] bg-white p-2.5 md:rounded-2xl md:border md:shadow-[0_8px_30px_rgba(0,0,0,0.08)]"
+      >
+        <input ref={fileRef} type="file" accept="image/*" multiple onChange={handlePick} className="hidden" />
+        <input
+          ref={cameraRef}
+          type="file"
+          accept="image/*"
+          capture="environment"
+          onChange={handleCameraCapture}
+          className="hidden"
+        />
+
+        {/* Mobile: category + media on top row */}
+        <div className="mb-2 flex items-center justify-between gap-2 md:hidden">
+          {category}
+          <div className="flex items-center gap-1">{mediaButtons}</div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <div className="hidden items-center gap-1.5 md:flex">
+            {category}
+            {mediaButtons}
+          </div>
           <input
             type="text"
             value={text}
-            onChange={(e) => setText(e.target.value)}
-            placeholder="Name, cost price, selling price, stock"
-            aria-label="Product details"
+            onChange={(e) => onTextChange(e.target.value)}
+            placeholder={t("qa.placeholder")}
+            aria-label={t("qa.placeholder")}
             autoComplete="off"
             enterKeyHint="send"
-            className="h-11 min-w-0 flex-1 rounded-full bg-gray-100 px-4 text-sm text-gray-900 outline-none placeholder:text-gray-400 focus:ring-1 focus:ring-[#f15a2e]"
+            className="h-11 min-w-0 flex-1 rounded-xl bg-[#f6f4f0] px-3.5 text-sm text-gray-900 outline-none placeholder:text-gray-400 focus:ring-1 focus:ring-[#c4552c] md:h-10"
           />
-
           <button
             type="submit"
             disabled={!text.trim()}
-            aria-label="Send"
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#f15a2e] text-white disabled:opacity-40"
+            aria-label={t("qa.add")}
+            className="flex h-11 w-11 shrink-0 items-center justify-center gap-1 rounded-xl bg-[#c4552c] text-sm font-semibold text-white transition-colors hover:bg-[#ad4823] disabled:bg-[#e8b8a3] md:h-10 md:w-auto md:px-4"
           >
-            <SendHorizontal className="h-5 w-5" />
+            <Plus className="h-4 w-4" />
+            <span className="hidden md:inline">{t("qa.add")}</span>
           </button>
-        </form>
-      </div>
+        </div>
+      </form>
     </div>
   );
 }

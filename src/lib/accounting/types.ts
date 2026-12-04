@@ -325,6 +325,8 @@ export interface WithdrawalRecord extends Voidable {
   purpose: "personal_use" | "personal_expense" | "other";
   description: string | null;
   notes: string | null;
+  /** Which owner took the money (NULL on rows saved before 21_owner_withdrawals_by_owner.sql). */
+  owner_name?: string | null;
 }
 
 export interface EmployeeRecord {

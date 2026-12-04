@@ -114,6 +114,7 @@ export const ACTIONS = {
       description: text(500),
       notes: text(2000),
       reason: text(500),
+      owner_name: text(120),
     },
   },
   "create-withdrawal": {
@@ -126,6 +127,7 @@ export const ACTIONS = {
       description: text(500),
       notes: text(2000),
       idempotency_key: idem,
+      owner_name: text(120),
     },
   },
   "create-income": {

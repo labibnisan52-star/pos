@@ -199,6 +199,7 @@ function EntryForm({
             description: note,
             notes: initial.extraNotes ?? "",
             reason,
+            owner_name: who.trim() || t("accounting.simple.me"),
           });
         } else {
           const cat = expenseCats.find((c) => c.id === categoryId);
@@ -248,6 +249,7 @@ function EntryForm({
           purpose: "personal_use",
           description: note,
           idempotency_key: idem,
+          owner_name: who.trim() || t("accounting.simple.me"),
         });
       } else {
         const cat = expenseCats.find((c) => c.id === categoryId);
@@ -315,6 +317,17 @@ function EntryForm({
         <Field label={t("accounting.simple.fromWhom")}>
           <input list="investor-names" className={inputClass} placeholder={t("accounting.simple.fromWhomPlaceholder")} value={who} onChange={(e) => setWho(e.target.value)} maxLength={120} />
           <datalist id="investor-names">
+            {investorNames.map((n) => (
+              <option key={n} value={n} />
+            ))}
+          </datalist>
+        </Field>
+      )}
+
+      {kind === "withdraw" && (
+        <Field label={t("accounting.simple.takenBy")}>
+          <input list="owner-names" className={inputClass} placeholder={t("accounting.simple.takenByPlaceholder")} value={who} onChange={(e) => setWho(e.target.value)} maxLength={120} />
+          <datalist id="owner-names">
             {investorNames.map((n) => (
               <option key={n} value={n} />
             ))}
@@ -526,6 +539,86 @@ function RemoveDialog({ t, onClose, onConfirm }: { t: T; onClose: () => void; on
 
 /* ───────────────────────── page ───────────────────────── */
 
+interface OwnerEntry {
+  id: string;
+  kind: "in" | "out";
+  date: string;
+  created: string;
+  amount: number;
+  accountId: string | null;
+  text: string;
+}
+
+interface OwnerSummary {
+  key: string;
+  name: string;
+  inPaisa: number;
+  outPaisa: number;
+  entries: OwnerEntry[];
+}
+
+/** One owner's window: put in, taken out, equity and every entry. */
+function OwnerDialog({
+  t,
+  owner,
+  sharePct,
+  accName,
+  onClose,
+}: {
+  t: T;
+  owner: OwnerSummary;
+  sharePct: number;
+  accName: (id: string | null) => string;
+  onClose: () => void;
+}) {
+  const equity = fromPaisa(owner.inPaisa - owner.outPaisa);
+  return (
+    <Modal open wide title={owner.name} onClose={onClose}>
+      <div className="grid grid-cols-3 gap-2">
+        <div className="rounded-xl bg-emerald-50 px-3 py-2.5">
+          <p className="text-[11px] font-semibold text-emerald-800">{t("accounting.simple.ownerInvested")}</p>
+          <p className="text-base font-black text-emerald-800 tabular-nums">{formatTaka(fromPaisa(owner.inPaisa))}</p>
+        </div>
+        <div className="rounded-xl bg-red-50 px-3 py-2.5">
+          <p className="text-[11px] font-semibold text-red-700">{t("accounting.simple.ownerTaken")}</p>
+          <p className="text-base font-black text-red-700 tabular-nums">{formatTaka(fromPaisa(owner.outPaisa))}</p>
+        </div>
+        <div className="rounded-xl bg-gray-900 px-3 py-2.5 text-white">
+          <p className="text-[11px] font-semibold text-gray-300">{t("accounting.simple.ownerEquity")}</p>
+          <p className="text-base font-black tabular-nums">{formatTaka(equity)}</p>
+        </div>
+      </div>
+      <p className="text-[11px] text-gray-500">
+        {sharePct > 0 && <span className="font-semibold text-gray-700">{t("accounting.simple.ownerShare", { pct: sharePct })} · </span>}
+        {t("accounting.simple.ownerEquityNote")}
+      </p>
+      {owner.entries.length === 0 ? (
+        <p className="text-sm text-gray-500">{t("accounting.simple.ownerNoEntries")}</p>
+      ) : (
+        <div className="rounded-xl border border-gray-100 divide-y divide-gray-50 max-h-[50dvh] overflow-y-auto">
+          {owner.entries.map((e) => (
+            <div key={`${e.kind}-${e.id}`} className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-gray-900">
+                  <span className={`mr-1.5 inline-block rounded-md px-1.5 py-0.5 text-[10px] font-bold ${e.kind === "in" ? "bg-emerald-50 text-emerald-700" : "bg-red-50 text-red-700"}`}>
+                    {t(e.kind === "in" ? "accounting.simple.ownerInvested" : "accounting.simple.ownerTaken")}
+                  </span>
+                  {formatDate(e.date)}
+                </p>
+                <p className="text-[11px] text-gray-500 truncate">{[accName(e.accountId), e.text].filter((x) => x && x !== "—").join(" · ")}</p>
+              </div>
+              <span className={`text-sm font-black tabular-nums whitespace-nowrap ${e.kind === "in" ? "text-emerald-700" : "text-red-700"}`}>
+                {e.kind === "in" ? "+" : "−"}
+                {formatTaka(e.amount)}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+    </Modal>
+  );
+}
+
 interface HistoryRow {
   id: string;
   kind: Kind;
@@ -595,15 +688,41 @@ export default function SimpleAccountsPage() {
     : 0;
 
   const activeInvestments = useMemo(() => (investments.data ?? []).filter((i) => i.status !== "void"), [investments.data]);
-  const investors = useMemo(() => {
-    const map = new Map<string, number>();
+
+  /** Per owner: money put in (investments) vs taken out (withdrawals). */
+  const owners = useMemo(() => {
+    const me = t("accounting.simple.me");
+    const map = new Map<string, OwnerSummary>();
+    const get = (raw: string | null | undefined) => {
+      const name = (raw || "").trim() || me;
+      const key = name.toLowerCase();
+      let o = map.get(key);
+      if (!o) {
+        o = { key, name, inPaisa: 0, outPaisa: 0, entries: [] };
+        map.set(key, o);
+      }
+      return o;
+    };
     for (const i of activeInvestments) {
       if (i.category === "reinvestment") continue;
-      const who = (i.source_of_funds || "").trim() || t("accounting.simple.me");
-      map.set(who, (map.get(who) ?? 0) + toPaisa(i.amount));
+      const o = get(i.source_of_funds);
+      o.inPaisa += toPaisa(i.amount);
+      o.entries.push({ id: i.id, kind: "in", date: i.txn_date, created: i.created_at, amount: i.amount, accountId: i.account_id, text: [i.description, i.notes].filter(Boolean).join(" · ") });
     }
-    return Array.from(map, ([name, paisa]) => ({ name, amount: fromPaisa(paisa) })).sort((a, b) => b.amount - a.amount);
-  }, [activeInvestments, t]);
+    for (const w of withdrawals.data ?? []) {
+      if (w.status === "void") continue;
+      const o = get(w.owner_name);
+      o.outPaisa += toPaisa(w.amount);
+      o.entries.push({ id: w.id, kind: "out", date: w.txn_date, created: w.created_at, amount: w.amount, accountId: w.account_id, text: w.description ?? "" });
+    }
+    const list = Array.from(map.values());
+    for (const o of list) o.entries.sort((a, b) => b.date.localeCompare(a.date) || (b.created || "").localeCompare(a.created || ""));
+    return list.sort((a, b) => b.inPaisa - b.outPaisa - (a.inPaisa - a.outPaisa));
+  }, [activeInvestments, withdrawals.data, t]);
+  const totalCapitalPaisa = owners.reduce((s, o) => s + o.inPaisa, 0);
+  const ownerNames = useMemo(() => owners.map((o) => o.name), [owners]);
+  const [ownerOpen, setOwnerOpen] = useState<string | null>(null);
+  const openOwner = owners.find((o) => o.key === ownerOpen) ?? null;
 
   const uses = useMemo(() => {
     const map = new Map<string, { name: string; paisa: number }>();
@@ -652,14 +771,14 @@ export default function SimpleAccountsPage() {
         date: w.txn_date,
         created: w.created_at,
         amount: w.amount,
-        text: w.description ?? "",
+        text: [w.owner_name?.trim() || t("accounting.simple.me"), w.description].filter(Boolean).join(" · "),
         accountId: w.account_id,
         draft: {
           id: w.id,
           amount: w.amount,
           date: w.txn_date,
           accountId: w.account_id,
-          who: "",
+          who: w.owner_name ?? "",
           usedFor: "",
           note: w.description ?? "",
           categoryId: null,
@@ -834,15 +953,44 @@ export default function SimpleAccountsPage() {
             </button>
           </div>
 
-          <Panel title={t("accounting.simple.investorsTitle")}>
-            {investors.length === 0 ? (
-              <p className="px-5 py-4 text-sm text-gray-500">{t("accounting.simple.investorsEmpty")}</p>
+          <Panel title={t("accounting.simple.ownersTitle")}>
+            {owners.length === 0 ? (
+              <p className="px-5 py-4 text-sm text-gray-500">{t("accounting.simple.ownersEmpty")}</p>
             ) : (
-              <div className="divide-y divide-gray-50">
-                {investors.map((x) => (
-                  <Row key={x.name} label={x.name} value={<Money v={x.amount} />} />
-                ))}
-              </div>
+              <>
+                <p className="px-5 pt-3 text-[11px] text-gray-500">{t("accounting.simple.ownersHint")}</p>
+                <div className="divide-y divide-gray-50">
+                  {owners.map((o) => (
+                    <button
+                      key={o.key}
+                      type="button"
+                      onClick={() => setOwnerOpen(o.key)}
+                      className="w-full text-left px-5 py-3 hover:bg-gray-50 transition-colors"
+                    >
+                      <div className="flex items-baseline justify-between gap-3">
+                        <span className="text-sm font-bold text-gray-900 truncate">{o.name}</span>
+                        <span className="text-sm font-black text-gray-900">
+                          <Money v={fromPaisa(o.inPaisa - o.outPaisa)} tone="auto" />
+                        </span>
+                      </div>
+                      <div className="mt-0.5 flex items-center justify-between gap-3 text-[11px] text-gray-500">
+                        <span>
+                          {t("accounting.simple.ownerInvested")} <Money v={fromPaisa(o.inPaisa)} /> · {t("accounting.simple.ownerTaken")}{" "}
+                          <Money v={fromPaisa(o.outPaisa)} tone="red" />
+                        </span>
+                        <span className="font-semibold text-gray-700 shrink-0">{t("accounting.simple.ownerView")} ›</span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+                {owners.length > 1 && (
+                  <Row
+                    strong
+                    label={t("accounting.simple.ownersTotal")}
+                    value={<Money v={fromPaisa(owners.reduce((s, o) => s + o.inPaisa - o.outPaisa, 0))} tone="auto" />}
+                  />
+                )}
+              </>
             )}
           </Panel>
 
@@ -1054,7 +1202,7 @@ export default function SimpleAccountsPage() {
           t={t}
           accounts={accounts}
           categories={categories.data}
-          investorNames={investors.map((x) => x.name)}
+          investorNames={ownerNames}
           availableProfit={availableProfit}
           hasInvestments={activeInvestments.some((i) => i.category !== "reinvestment")}
           onClose={() => setForm(null)}
@@ -1071,7 +1219,7 @@ export default function SimpleAccountsPage() {
           t={t}
           accounts={accounts}
           categories={categories.data}
-          investorNames={investors.map((x) => x.name)}
+          investorNames={ownerNames}
           availableProfit={
             editingRow.kind === "reinvest" ? fromPaisa(toPaisa(availableProfit) + toPaisa(editingRow.amount)) : availableProfit
           }
@@ -1093,6 +1241,15 @@ export default function SimpleAccountsPage() {
             setFlash(t("accounting.simple.saved"));
             reloadAll();
           }}
+        />
+      )}
+      {openOwner && (
+        <OwnerDialog
+          t={t}
+          owner={openOwner}
+          sharePct={totalCapitalPaisa > 0 ? Math.round((openOwner.inPaisa / totalCapitalPaisa) * 1000) / 10 : 0}
+          accName={accName}
+          onClose={() => setOwnerOpen(null)}
         />
       )}
       {removing && (

@@ -15,6 +15,8 @@ interface MessageListProps {
     raw: RawProductFields,
     category: string
   ) => Promise<string | null>;
+  /** Shown above the messages (intro card). */
+  children?: React.ReactNode;
 }
 
 export default function MessageList({
@@ -23,6 +25,7 @@ export default function MessageList({
   onRetry,
   onUndo,
   onEdit,
+  children,
 }: MessageListProps) {
   const endRef = useRef<HTMLDivElement>(null);
 
@@ -31,13 +34,14 @@ export default function MessageList({
   }, [messages.length]);
 
   return (
-    <div className="flex-1 overflow-y-auto">
-      <div className="mx-auto flex w-full max-w-2xl flex-col gap-3 px-4 py-4">
+    <div className="flex-1 min-h-0 overflow-y-auto">
+      <div className="mx-auto flex w-full max-w-2xl flex-col gap-3 px-4 py-5 md:px-6 md:py-8">
+        {children}
         {messages.map((m) => {
           if (m.kind === "bot") {
             return (
               <div key={m.id} className="flex justify-start quick-add-in">
-                <div className="max-w-[85%] rounded-2xl bg-gray-100 p-3 text-sm text-gray-900">
+                <div className="max-w-[85%] rounded-2xl border border-[#ebe7e0] bg-white p-3 text-sm text-gray-900">
                   {m.imageUrl && (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img
@@ -55,7 +59,7 @@ export default function MessageList({
           if (m.kind === "images") {
             return (
               <div key={m.id} className="flex justify-end quick-add-in">
-                <div className="flex max-w-[85%] flex-wrap justify-end gap-1.5 rounded-2xl bg-gray-100 p-2">
+                <div className="flex max-w-[85%] flex-wrap justify-end gap-1.5 rounded-2xl border border-[#ebe7e0] bg-white p-2">
                   {m.urls.map((url, idx) => (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img

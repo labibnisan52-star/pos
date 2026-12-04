@@ -1,6 +1,10 @@
 "use client";
 
 import { useState } from "react";
+import { Check, ChevronDown, X } from "lucide-react";
+import { useTranslation } from "@/lib/i18n";
+
+const LOCALE = "en" as const;
 
 interface CategoryBarProps {
   categories: string[];
@@ -9,12 +13,14 @@ interface CategoryBarProps {
   onAddCategory: (category: string) => void;
 }
 
+/** Compact category picker that lives inside the Quick add composer. */
 export default function CategoryBar({
   categories,
   selectedCategory,
   onSelectCategory,
   onAddCategory,
 }: CategoryBarProps) {
+  const { t } = useTranslation(LOCALE);
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState("");
 
@@ -28,8 +34,7 @@ export default function CategoryBar({
     onSelectCategory(val);
   };
 
-  const handleSaveNew = (e: React.FormEvent) => {
-    e.preventDefault();
+  const saveNew = () => {
     const clean = draft.trim();
     if (clean) {
       onAddCategory(clean);
@@ -39,52 +44,63 @@ export default function CategoryBar({
     setDraft("");
   };
 
-  return (
-    <div className="shrink-0 border-b border-gray-100 bg-white">
-      <div className="mx-auto flex w-full max-w-2xl items-center gap-2 px-4 py-2.5">
-        {adding ? (
-          <form onSubmit={handleSaveNew} className="flex w-full items-center gap-2">
-            <input
-              type="text"
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              placeholder="New category name"
-              autoFocus
-              className="h-10 min-w-0 flex-1 rounded-full bg-gray-100 px-4 text-sm text-gray-900 outline-none focus:ring-1 focus:ring-[#f15a2e]"
-            />
-            <button
-              type="submit"
-              disabled={!draft.trim()}
-              className="h-10 rounded-full bg-[#f15a2e] px-4 text-xs font-medium text-white disabled:opacity-40"
-            >
-              Add
-            </button>
-            <button
-              type="button"
-              onClick={() => setAdding(false)}
-              className="h-10 rounded-full px-3 text-xs font-medium text-gray-500"
-            >
-              Cancel
-            </button>
-          </form>
-        ) : (
-          <select
-            value={selectedCategory}
-            onChange={handleChange}
-            aria-label="Category"
-            className="h-10 w-full rounded-full bg-gray-100 px-4 text-sm font-medium text-gray-900 outline-none focus:ring-1 focus:ring-[#f15a2e]"
-          >
-            <option value="">Select category</option>
-            {categories.map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
-            <option value="__new__">+ New category</option>
-          </select>
-        )}
+  if (adding) {
+    return (
+      <div className="flex min-w-0 items-center gap-1">
+        <input
+          type="text"
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              saveNew();
+            }
+            if (e.key === "Escape") setAdding(false);
+          }}
+          placeholder={t("qa.newCategoryName")}
+          aria-label={t("qa.newCategoryName")}
+          autoFocus
+          className="h-10 w-40 min-w-0 rounded-xl bg-[#fbeae2] px-3 text-[13px] font-semibold text-[#9a3f1e] outline-none placeholder:font-normal placeholder:text-[#c98f76] focus:ring-1 focus:ring-[#c4552c]"
+        />
+        <button
+          type="button"
+          onClick={saveNew}
+          disabled={!draft.trim()}
+          aria-label={t("qa.add")}
+          className="flex h-10 w-9 items-center justify-center rounded-xl bg-[#c4552c] text-white disabled:opacity-40"
+        >
+          <Check className="h-4 w-4" />
+        </button>
+        <button
+          type="button"
+          onClick={() => setAdding(false)}
+          aria-label={t("qa.cancel")}
+          className="flex h-10 w-9 items-center justify-center rounded-xl text-gray-500 hover:bg-gray-100"
+        >
+          <X className="h-4 w-4" />
+        </button>
       </div>
+    );
+  }
+
+  return (
+    <div className="relative w-[140px] shrink-0">
+    <select
+      value={selectedCategory}
+      onChange={handleChange}
+      aria-label={t("qa.selectCategory")}
+      className="h-10 w-full cursor-pointer appearance-none truncate rounded-xl bg-[#fbeae2] pl-3 pr-8 text-[13px] font-semibold text-[#9a3f1e] outline-none focus:ring-1 focus:ring-[#c4552c]"
+    >
+      <option value="">{t("qa.category")}</option>
+      {categories.map((c) => (
+        <option key={c} value={c}>
+          {c}
+        </option>
+      ))}
+      <option value="__new__">{t("qa.newCategory")}</option>
+    </select>
+    <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#9a3f1e]" />
     </div>
   );
 }
-
