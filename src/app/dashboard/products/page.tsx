@@ -176,34 +176,6 @@ export default function InventoryPage() {
     }
   };
 
-  const adjustStock = (product: Product, delta: number) => {
-    if (isOffline()) {
-      setNotice(tt("prod.offline"));
-      return;
-    }
-    const next = Math.max(0, (Number(product.stock) || 0) + delta);
-    if (next === product.stock) return;
-    setProducts((prev) => prev.map((p) => (p.id === product.id ? { ...p, stock: next } : p)));
-
-    const timers = stockTimers.current;
-    const existing = timers.get(product.id);
-    if (existing) clearTimeout(existing);
-    timers.set(
-      product.id,
-      setTimeout(async () => {
-        timers.delete(product.id);
-        const { error } = await supabase.from("products").update({ stock: next }).eq("id", product.id);
-        if (error) {
-          const before = savedStock.current.get(product.id) ?? product.stock;
-          setProducts((prev) => prev.map((p) => (p.id === product.id ? { ...p, stock: before } : p)));
-          setNotice(tt("prod.stockSaveFailed", { message: error.message }));
-        } else {
-          savedStock.current.set(product.id, next);
-        }
-      }, STOCK_SAVE_DELAY)
-    );
-  };
-
   const openStockModal = (product: Product) => {
     if (isOffline()) {
       alert(t("offline.internetRequired"));
@@ -306,18 +278,14 @@ export default function InventoryPage() {
   );
 
   const Stepper = ({ p }: { p: Product }) => (
-    <div className="inline-flex items-center rounded-lg border border-[#ebe7e0] bg-white">
-      <button type="button" aria-label={tt("prod.decrease")} onClick={() => adjustStock(p, -1)} disabled={p.stock <= 0} className="w-8 h-9 flex items-center justify-center text-gray-600 hover:text-gray-900 disabled:opacity-30">
-        <Minus className="w-3.5 h-3.5" />
-      </button>
-      <button type="button" onClick={() => openStockModal(p)} title={tt("prod.editStock")} className="min-w-[44px] h-9 px-1 text-sm font-bold tabular-nums text-gray-900">
-        {p.stock}
-        {p.unit && p.unit !== "Piece" && <span className="ml-0.5 text-[10px] font-medium text-gray-400">{p.unit.toLowerCase()}</span>}
-      </button>
-      <button type="button" aria-label={tt("prod.increase")} onClick={() => adjustStock(p, 1)} className="w-8 h-9 flex items-center justify-center text-gray-600 hover:text-gray-900">
-        <Plus className="w-3.5 h-3.5" />
-      </button>
-    </div>
+    <span className="text-sm font-bold tabular-nums text-gray-900">
+      {p.stock}
+      {p.unit && p.unit !== "Piece" && (
+        <span className="ml-0.5 text-[10px] font-medium text-gray-400">
+          {p.unit.toLowerCase()}
+        </span>
+      )}
+    </span>
   );
 
   const Actions = ({ p }: { p: Product }) => (
