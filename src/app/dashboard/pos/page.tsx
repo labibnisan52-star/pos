@@ -712,25 +712,27 @@ function SaleCartPanel({
                   type="button"
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => setDiscountType("fixed")}
+                  aria-label={t("checkout.discountBdt")}
                   className={`w-7 h-7 rounded-lg text-xs font-bold transition-colors ${
                     discountType === "fixed"
                       ? "bg-[#d9480f] text-white"
                       : "bg-white border border-[#ead4c6] text-gray-700"
                   }`}
                 >
-                  {t("checkout.discountBdt")}
+                  ৳
                 </button>
                 <button
                   type="button"
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => setDiscountType("percentage")}
+                  aria-label={t("checkout.discountPercent")}
                   className={`w-7 h-7 rounded-lg text-xs font-bold transition-colors ${
                     discountType === "percentage"
                       ? "bg-[#d9480f] text-white"
                       : "bg-white border border-[#ead4c6] text-gray-700"
                   }`}
                 >
-                  {t("checkout.discountPercent")}
+                  %
                 </button>
                 <input
                   type="text"
@@ -1972,8 +1974,8 @@ export default function POSPage() {
         </div>
       </div>
 
-      {/* Tablet & Desktop Left Single-Step Cart + Payment Panel */}
-      <div className="hidden md:flex md:order-first md:w-[370px] lg:w-[400px] xl:w-[420px] border-r border-gray-200 shrink-0 h-full">
+      {/* Tablet & Desktop Right Single-Step Cart + Payment Panel */}
+      <div className="hidden md:flex md:w-[370px] lg:w-[400px] xl:w-[420px] border-l border-gray-200 shrink-0 h-full">
         <SaleCartPanel
           cart={cart}
           productStockMap={productStockMap}
