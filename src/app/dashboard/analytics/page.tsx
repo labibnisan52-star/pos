@@ -1,646 +1,378 @@
 "use client";
 
 import React, { useState, useEffect, useMemo, useCallback } from "react";
-import { Calendar, Download, Loader2, BarChart2 } from "lucide-react";
-import {
-  AreaChart,
-  Area,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
-  PieChart,
-  Pie,
-  Cell,
-} from "recharts";
+import Link from "next/link";
+import { ArrowRight } from "lucide-react";
+import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { createClient } from "@/utils/supabase/client";
-import {
-  calculateSavedOrderProfit,
-  formatBDT,
-  roundMoney,
-} from "@/lib/calculations";
+import { formatBDT, roundMoney } from "@/lib/calculations";
+import { useTranslation } from "@/lib/i18n";
 
-type Timeframe = "Today" | "Week" | "Month";
+const LOCALE = "en" as const;
+const DAY_MS = 86400000;
 
-interface TrendPoint {
-  name: string;
+type Range = "today" | "7d" | "30d" | "custom";
+
+interface Point {
+  key: string;
+  label: string;
   sales: number;
-  profit: number;
+  orders: number;
 }
 
-interface TopProductMetric {
+interface Ranked {
   name: string;
   units: number;
-  percentage: number;
+  pct: number;
 }
 
-interface CategoryMetric {
-  name: string;
+interface Result {
   units: number;
-  percentage: number;
-  color: string;
+  points: Point[];
+  products: Ranked[];
+  categories: Ranked[];
+  shopCategories: number;
 }
 
-const CHART_COLORS = [
-  "#111827",
-  "#4b5563",
-  "#9ca3af",
-  "#d97706",
-  "#059669",
-  "#2563eb",
-];
+const EMPTY: Result = { units: 0, points: [], products: [], categories: [], shopCategories: 0 };
+
+const pad = (n: number) => String(n).padStart(2, "0");
+const isoDay = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const shortDay = (d: Date) => d.toLocaleDateString("en-GB", { day: "2-digit", month: "short" });
+
+function resolveRange(range: Range, customFrom: string, customTo: string) {
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  if (range === "today") return { start: today, end: now };
+  if (range === "7d") return { start: new Date(today.getTime() - 6 * DAY_MS), end: now };
+  if (range === "30d") return { start: new Date(today.getTime() - 29 * DAY_MS), end: now };
+  const f = customFrom ? new Date(`${customFrom}T00:00:00`) : today;
+  const t = customTo ? new Date(`${customTo}T23:59:59.999`) : now;
+  return f <= t ? { start: f, end: t } : { start: new Date(`${customTo}T00:00:00`), end: new Date(`${customFrom}T23:59:59.999`) };
+}
+
+function compactTaka(v: number) {
+  if (Math.abs(v) >= 1000) return `৳${(v / 1000).toFixed(v >= 10000 ? 0 : 1)}k`;
+  return `৳${Math.round(v)}`;
+}
+
+function RankList({ items, empty }: { items: Ranked[]; empty: string }) {
+  const max = items[0]?.units || 1;
+  if (items.length === 0) return <p className="py-6 text-center text-sm text-gray-500">{empty}</p>;
+  return (
+    <ol className="space-y-3.5">
+      {items.map((it, i) => (
+        <li key={it.name} className="grid grid-cols-[20px_1fr] gap-x-3">
+          <span className="pt-0.5 text-[12px] font-medium text-gray-400 tabular-nums">{i + 1}</span>
+          <div className="min-w-0">
+            <div className="flex items-baseline gap-3">
+              <span className="flex-1 truncate text-[13px] font-semibold text-gray-900">{it.name}</span>
+              <span className="text-[13px] font-bold tabular-nums text-gray-900">{it.units}</span>
+              <span className="w-10 text-right text-[12px] tabular-nums text-gray-500">{it.pct}%</span>
+            </div>
+            <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-[#f1eee8]">
+              <div className="h-full rounded-full bg-[#c4552c]" style={{ width: `${Math.max(2, Math.round((it.units / max) * 100))}%` }} />
+            </div>
+          </div>
+        </li>
+      ))}
+    </ol>
+  );
+}
 
 export default function AnalyticsPage() {
+  const { t } = useTranslation(LOCALE);
   const supabase = useMemo(() => createClient(), []);
-  const [timeframe, setTimeframe] = useState<Timeframe>("Week");
+  const [range, setRange] = useState<Range>("7d");
+  const [customFrom, setCustomFrom] = useState(() => isoDay(new Date(Date.now() - 6 * DAY_MS)));
+  const [customTo, setCustomTo] = useState(() => isoDay(new Date()));
   const [loading, setLoading] = useState(true);
+  const [data, setData] = useState<Result>(EMPTY);
 
-  const [totalSales, setTotalSales] = useState(0);
-  const [totalProfit, setTotalProfit] = useState(0);
-  const [totalOrders, setTotalOrders] = useState(0);
-  const [avgOrderValue, setAvgOrderValue] = useState(0);
-  const [totalUnits, setTotalUnits] = useState(0);
-  const [trendData, setTrendData] = useState<TrendPoint[]>([]);
-  const [topProducts, setTopProducts] = useState<TopProductMetric[]>([]);
-  const [categoryData, setCategoryData] = useState<CategoryMetric[]>([]);
-  const [rangeLabel, setRangeLabel] = useState("");
+  const { start, end } = useMemo(() => resolveRange(range, customFrom, customTo), [range, customFrom, customTo]);
+  const byHour = range === "today" || (range === "custom" && isoDay(start) === isoDay(end));
+  const rangeLabel = byHour ? shortDay(start) + " " + start.getFullYear() : `${shortDay(start)} – ${shortDay(end)} ${end.getFullYear()}`;
 
-  const fetchAnalytics = useCallback(async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
-      const now = new Date();
-      const start = new Date();
-
-      if (timeframe === "Today") {
-        start.setHours(0, 0, 0, 0);
-      } else if (timeframe === "Week") {
-        start.setDate(now.getDate() - 6);
-        start.setHours(0, 0, 0, 0);
-      } else {
-        start.setDate(1);
-        start.setHours(0, 0, 0, 0);
-      }
-
-      const fmtShort = (d: Date) =>
-        d.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
-      setRangeLabel(
-        timeframe === "Today"
-          ? fmtShort(now)
-          : `${fmtShort(start)} – ${fmtShort(now)}`
-      );
-
-      const [ordersRes, returnsRes] = await Promise.all([
+      const [ordersRes, returnsRes, productsRes] = await Promise.all([
         supabase
           .from("orders")
-          .select(
-            "id, created_at, subtotal, grand_total, total_amount, status"
-          )
+          .select("id, created_at, subtotal, grand_total, total_amount, status")
           .gte("created_at", start.toISOString())
-          .lte("created_at", now.toISOString())
+          .lte("created_at", end.toISOString())
           .order("created_at", { ascending: true }),
-        supabase
-          .from("sales_returns")
-          .select("refund_amount, created_at")
-          .gte("created_at", start.toISOString())
-          .lte("created_at", now.toISOString()),
+        supabase.from("sales_returns").select("*").gte("created_at", start.toISOString()).lte("created_at", end.toISOString()),
+        supabase.from("products").select("category"),
       ]);
 
-      const validOrders = (ordersRes.data || []).filter(
-        (o) =>
-          o.status !== "Cancelled" &&
-          (Number(o.total_amount) > 0 || Number(o.subtotal) > 0)
-      );
-
-      if (validOrders.length === 0) {
-        setTotalSales(0);
-        setTotalProfit(0);
-        setTotalOrders(0);
-        setAvgOrderValue(0);
-        setTotalUnits(0);
-        setTrendData([]);
-        setTopProducts([]);
-        setCategoryData([]);
-        setLoading(false);
-        return;
-      }
-
-      const orderIds = validOrders.map((o) => o.id);
-      const { data: itemsData } = await supabase
-        .from("order_items")
-        .select(
-          "order_id, product_id, quantity, unit_cost_price, products ( name, category, cost_price )"
-        )
-        .in("order_id", orderIds);
-
-      const itemsByOrder = new Map<
-        string,
-        Array<{
-          productId: string;
-          productName: string;
-          category: string;
-          quantity: number;
-          costPrice: number;
-        }>
-      >();
-
-      for (const raw of itemsData || []) {
-        const prod = raw.products as unknown as {
-          name?: string;
-          category?: string;
-          cost_price?: number;
-        } | null;
-        const oid = String(raw.order_id);
-        const list = itemsByOrder.get(oid) || [];
-        const unitCost =
-          raw.unit_cost_price !== null &&
-          raw.unit_cost_price !== undefined &&
-          Number(raw.unit_cost_price) > 0
-            ? Number(raw.unit_cost_price)
-            : Number(prod?.cost_price) || 0;
-
-        list.push({
-          productId: String(raw.product_id || ""),
-          productName: prod?.name || "Unknown Product",
-          category: prod?.category || "Uncategorized",
-          quantity: Number(raw.quantity) || 0,
-          costPrice: unitCost,
-        });
-        itemsByOrder.set(oid, list);
-      }
-
-      let salesAccum = 0;
-      let profitAccum = 0;
-      let unitsAccum = 0;
-
-      const bucketMap = new Map<string, { sales: number; profit: number }>();
-      const productUnitsMap = new Map<string, number>();
-      const categoryUnitsMap = new Map<string, number>();
-
-      for (const ord of validOrders) {
-        // Equation 8: Use saved grand_total on the order so discounts reduce revenue & profit
-        const savedGrand =
-          ord.grand_total !== null &&
-          ord.grand_total !== undefined &&
-          (Number(ord.grand_total) > 0 || Number(ord.subtotal) > 0)
-            ? Number(ord.grand_total)
-            : Number(ord.total_amount) || 0;
-
-        const ordItems = itemsByOrder.get(String(ord.id)) || [];
-        const profitCalc = calculateSavedOrderProfit(
-          savedGrand,
-          ordItems.map((it) => ({
-            costPrice: it.costPrice,
-            quantity: it.quantity,
-          }))
-        );
-
-        salesAccum = roundMoney(salesAccum + profitCalc.grandTotal);
-        profitAccum = roundMoney(profitAccum + profitCalc.grossProfit);
-
-        const d = new Date(ord.created_at);
-        const bucketKey =
-          timeframe === "Today"
-            ? `${String(d.getHours()).padStart(2, "0")}:00`
-            : d.toLocaleDateString("en-GB", {
-                day: "2-digit",
-                month: "short",
-              });
-
-        const existingBucket = bucketMap.get(bucketKey) || {
-          sales: 0,
-          profit: 0,
-        };
-        existingBucket.sales = roundMoney(
-          existingBucket.sales + profitCalc.grandTotal
-        );
-        existingBucket.profit = roundMoney(
-          existingBucket.profit + profitCalc.grossProfit
-        );
-        bucketMap.set(bucketKey, existingBucket);
-
-        for (const it of ordItems) {
-          unitsAccum += it.quantity;
-          productUnitsMap.set(
-            it.productName,
-            (productUnitsMap.get(it.productName) || 0) + it.quantity
-          );
-          categoryUnitsMap.set(
-            it.category,
-            (categoryUnitsMap.get(it.category) || 0) + it.quantity
-          );
+      // Empty buckets for every day (or hour) so the line has no gaps
+      const buckets = new Map<string, Point>();
+      if (byHour) {
+        for (let h = 0; h < 24; h++) buckets.set(pad(h), { key: pad(h), label: `${pad(h)}:00`, sales: 0, orders: 0 });
+      } else {
+        for (let d = new Date(start.getFullYear(), start.getMonth(), start.getDate()); d <= end; d = new Date(d.getTime() + DAY_MS)) {
+          const k = isoDay(d);
+          if (!buckets.has(k)) buckets.set(k, { key: k, label: shortDay(d), sales: 0, orders: 0 });
         }
       }
+      const keyOf = (iso: string) => {
+        const d = new Date(iso);
+        return byHour ? pad(d.getHours()) : isoDay(d);
+      };
 
-      const refundsTotal = (returnsRes.data || []).reduce(
-        (sum, r) => sum + (Number(r.refund_amount) || 0),
-        0
+      const orders = (ordersRes.data || []).filter(
+        (o) => o.status !== "Cancelled" && (Number(o.total_amount) > 0 || Number(o.subtotal) > 0)
       );
-      const netSalesAfterReturns = Math.max(
-        0,
-        roundMoney(salesAccum - refundsTotal)
-      );
-      const netProfitAfterReturns = roundMoney(profitAccum - refundsTotal);
+      for (const o of orders) {
+        const total =
+          o.grand_total !== null && (Number(o.grand_total) > 0 || Number(o.subtotal) > 0) ? Number(o.grand_total) : Number(o.total_amount) || 0;
+        const b = buckets.get(keyOf(o.created_at));
+        if (b) {
+          b.sales = roundMoney(b.sales + total);
+          b.orders += 1;
+        }
+      }
+      for (const r of (returnsRes.data || []) as Array<{ created_at: string; refund_amount?: number; due_reduced?: number }>) {
+        const b = buckets.get(keyOf(r.created_at));
+        if (b) b.sales = roundMoney(b.sales - (Number(r.refund_amount) || 0) - (Number(r.due_reduced) || 0));
+      }
 
-      setTotalSales(netSalesAfterReturns);
-      setTotalProfit(netProfitAfterReturns);
-      setTotalOrders(validOrders.length);
-      setAvgOrderValue(
-        validOrders.length > 0
-          ? roundMoney(netSalesAfterReturns / validOrders.length)
-          : 0
-      );
-      setTotalUnits(unitsAccum);
+      const productUnits = new Map<string, number>();
+      const categoryUnits = new Map<string, number>();
+      let units = 0;
+      if (orders.length > 0) {
+        const ids = orders.map((o) => o.id);
+        const items: Array<{ quantity: number; products: unknown }> = [];
+        for (let i = 0; i < ids.length; i += 200) {
+          const { data: chunk } = await supabase
+            .from("order_items")
+            .select("quantity, products ( name, category )")
+            .in("order_id", ids.slice(i, i + 200));
+          items.push(...((chunk as typeof items) || []));
+        }
+        for (const it of items) {
+          const prod = it.products as { name?: string; category?: string } | null;
+          const q = Number(it.quantity) || 0;
+          const name = prod?.name || t("an.unknownProduct");
+          const cat = prod?.category?.trim() || t("an.uncategorized");
+          units += q;
+          productUnits.set(name, (productUnits.get(name) || 0) + q);
+          categoryUnits.set(cat, (categoryUnits.get(cat) || 0) + q);
+        }
+      }
+      const rank = (m: Map<string, number>, limit: number) =>
+        Array.from(m.entries())
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, limit)
+          .map(([name, u]) => ({ name, units: u, pct: units > 0 ? Math.round((u / units) * 100) : 0 }));
 
-      setTrendData(
-        Array.from(bucketMap.entries()).map(([name, vals]) => ({
-          name,
-          sales: vals.sales,
-          profit: vals.profit,
-        }))
-      );
+      const shopCategories = new Set(
+        ((productsRes.data || []) as Array<{ category: string | null }>).map((p) => p.category?.trim()).filter(Boolean)
+      ).size;
 
-      const sortedProducts = Array.from(productUnitsMap.entries())
-        .sort((a, b) => b[1] - a[1])
-        .slice(0, 5);
-      const maxUnits = sortedProducts[0]?.[1] || 1;
-      setTopProducts(
-        sortedProducts.map(([name, units]) => ({
-          name,
-          units,
-          percentage: Math.round((units / maxUnits) * 100),
-        }))
-      );
-
-      const sortedCategories = Array.from(categoryUnitsMap.entries()).sort(
-        (a, b) => b[1] - a[1]
-      );
-      setCategoryData(
-        sortedCategories.map(([name, units], idx) => ({
-          name,
-          units,
-          percentage:
-            unitsAccum > 0 ? Math.round((units / unitsAccum) * 100) : 0,
-          color: CHART_COLORS[idx % CHART_COLORS.length],
-        }))
-      );
+      setData({
+        units,
+        points: Array.from(buckets.values()),
+        products: rank(productUnits, 5),
+        categories: rank(categoryUnits, 8),
+        shopCategories,
+      });
     } catch (err) {
       console.error("Failed loading analytics:", err);
+      setData(EMPTY);
     } finally {
       setLoading(false);
     }
-  }, [supabase, timeframe]);
+  }, [supabase, start, end, byHour, t]);
 
   useEffect(() => {
-    fetchAnalytics();
-  }, [fetchAnalytics]);
+    const id = setTimeout(() => void load(), 0);
+    return () => clearTimeout(id);
+  }, [load]);
 
-  const handleExportCSV = () => {
-    const rows = [
-      ["Period", "Sales (BDT)", "Gross Profit (BDT)"],
-      ...trendData.map((pt) => [
-        pt.name,
-        pt.sales.toFixed(2),
-        pt.profit.toFixed(2),
-      ]),
-    ];
-    const csv = rows.map((r) => r.join(",")).join("\n");
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `rizq-analytics-${timeframe.toLowerCase()}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
+  const best = data.products[0];
+  const topCat = data.categories[0];
+  const categoriesSold = data.categories.length;
+  const tabs: { value: Range; label: string }[] = [
+    { value: "today", label: t("an.today") },
+    { value: "7d", label: t("an.days7") },
+    { value: "30d", label: t("an.days30") },
+    { value: "custom", label: t("an.custom") },
+  ];
+  const dash = loading ? "…" : "—";
+  const tickEvery = data.points.length > 10 ? Math.ceil(data.points.length / 7) - 1 : 0;
 
   return (
-    <div className="flex-1 h-full overflow-y-auto bg-[#faf9f6] p-4 sm:p-6 lg:p-8 no-scrollbar">
-      {/* Header */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between mb-6 gap-4">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-black text-gray-900">
-            Analytics &amp; Reports
-          </h1>
-          <p className="text-xs sm:text-sm text-gray-500 mt-0.5">
-            Real-time discounted revenue and gross profit metrics
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2.5">
-          {/* Timeframe Toggle */}
-          <div className="bg-[#e9e6df] rounded-xl p-1 flex items-center">
-            {(["Today", "Week", "Month"] as Timeframe[]).map((t) => (
-              <button
-                key={t}
-                type="button"
-                onClick={() => setTimeframe(t)}
-                className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-colors ${
-                  timeframe === t
-                    ? "bg-black text-white"
-                    : "text-gray-700 hover:text-gray-900"
-                }`}
-              >
-                {t}
-              </button>
-            ))}
+    <div className="flex-1 h-full overflow-y-auto bg-[#f6f4f0] no-scrollbar">
+      <div className="mx-auto max-w-[1100px] space-y-4 px-4 py-5 sm:px-6 lg:px-8 lg:py-7">
+        {/* Header */}
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+          <div>
+            <h1 className="font-display text-[26px] font-bold leading-tight text-gray-900">{t("an.title")}</h1>
+            <p className="mt-0.5 text-[13px] text-gray-500">
+              {t("an.subtitle")} · {rangeLabel}
+            </p>
           </div>
-
-          <div className="min-h-[42px] flex items-center gap-2 bg-white border border-gray-200 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold text-gray-700">
-            <Calendar className="w-4 h-4 text-gray-400" />
-            <span>{rangeLabel || timeframe}</span>
-          </div>
-
-          <button
-            type="button"
-            onClick={handleExportCSV}
-            disabled={trendData.length === 0}
-            className="min-h-[42px] flex items-center gap-2 bg-black px-4 py-2 rounded-xl text-xs sm:text-sm font-bold text-white hover:bg-gray-800 transition-colors disabled:opacity-40"
-          >
-            <Download className="w-4 h-4" />
-            <span>Export CSV</span>
-          </button>
-        </div>
-      </div>
-
-      {/* KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-        <div className="bg-white p-5 rounded-2xl border border-gray-200/80 flex flex-col justify-between min-h-[116px]">
-          <div className="flex justify-between items-start">
-            <span className="text-xs font-bold text-gray-500 uppercase tracking-wider">
-              Net Sales
-            </span>
-            <span className="text-xs text-gray-400">{timeframe}</span>
-          </div>
-          <div className="text-2xl sm:text-3xl font-black text-gray-900 mt-3">
-            ৳{formatBDT(totalSales)}
-          </div>
-        </div>
-
-        <div className="bg-white p-5 rounded-2xl border border-gray-200/80 flex flex-col justify-between min-h-[116px]">
-          <div className="flex justify-between items-start">
-            <span className="text-xs font-bold text-gray-500 uppercase tracking-wider">
-              Gross Profit
-            </span>
-            <span className="text-xs text-gray-400">{timeframe}</span>
-          </div>
-          <div
-            className={`text-2xl sm:text-3xl font-black mt-3 ${
-              totalProfit >= 0 ? "text-emerald-700" : "text-red-600"
-            }`}
-          >
-            ৳{formatBDT(totalProfit)}
-          </div>
-        </div>
-
-        <div className="bg-white p-5 rounded-2xl border border-gray-200/80 flex flex-col justify-between min-h-[116px]">
-          <div className="flex justify-between items-start">
-            <span className="text-xs font-bold text-gray-500 uppercase tracking-wider">
-              Total Orders
-            </span>
-            <span className="text-xs text-gray-400">{timeframe}</span>
-          </div>
-          <div className="text-2xl sm:text-3xl font-black text-gray-900 mt-3">
-            {totalOrders.toLocaleString()}
-          </div>
-        </div>
-
-        <div className="bg-white p-5 rounded-2xl border border-gray-200/80 flex flex-col justify-between min-h-[116px]">
-          <div className="flex justify-between items-start">
-            <span className="text-xs font-bold text-gray-500 uppercase tracking-wider">
-              Avg Order Value
-            </span>
-            <span className="text-xs text-gray-400">{timeframe}</span>
-          </div>
-          <div className="text-2xl sm:text-3xl font-black text-gray-900 mt-3">
-            ৳{formatBDT(avgOrderValue)}
-          </div>
-        </div>
-      </div>
-
-      {loading ? (
-        <div className="bg-white rounded-2xl border border-gray-200/80 p-12 flex flex-col items-center justify-center gap-2 text-gray-500">
-          <Loader2 className="w-6 h-6 animate-spin" />
-          <span className="text-sm font-medium">Loading analytics...</span>
-        </div>
-      ) : trendData.length === 0 ? (
-        <div className="bg-white rounded-2xl border border-dashed border-gray-200 p-10 text-center">
-          <div className="w-14 h-14 rounded-2xl bg-[#f3f0ea] flex items-center justify-center mx-auto mb-3">
-            <BarChart2 className="w-6 h-6 text-gray-700" />
-          </div>
-          <h3 className="text-base font-bold text-gray-900 mb-1">
-            No sales recorded for this period yet
-          </h3>
-          <p className="text-xs sm:text-sm text-gray-500 max-w-sm mx-auto">
-            Complete sales in the POS to view live sales trends, profit margins,
-            and top-selling product categories here.
-          </p>
-        </div>
-      ) : (
-        <>
-          {/* Sales & Profit Trend Chart */}
-          <div className="bg-white p-4 sm:p-6 rounded-2xl border border-gray-200/80 mb-6">
-            <div className="flex flex-wrap justify-between items-center gap-3 mb-6">
-              <h3 className="text-sm font-bold text-gray-900 uppercase tracking-wider">
-                Sales &amp; Profit Trend
-              </h3>
-              <div className="flex items-center gap-4">
-                <div className="flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded-full bg-black" />
-                  <span className="text-xs font-semibold text-gray-600">
-                    Sales
-                  </span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-600" />
-                  <span className="text-xs font-semibold text-gray-600">
-                    Gross Profit
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            <div className="h-[260px] sm:h-[320px] w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart
-                  data={trendData}
-                  margin={{ top: 10, right: 8, left: -12, bottom: 0 }}
+          <div className="flex flex-col items-stretch gap-2 lg:items-end">
+            <div className="inline-flex self-start rounded-xl bg-[#ebe7e0] p-1 lg:self-auto">
+              {tabs.map((tab) => (
+                <button
+                  key={tab.value}
+                  type="button"
+                  onClick={() => setRange(tab.value)}
+                  className={`min-h-[34px] rounded-lg px-3.5 text-[13px] font-semibold ${
+                    range === tab.value ? "bg-white text-gray-900 shadow-sm" : "text-gray-600 hover:text-gray-900"
+                  }`}
                 >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+            {range === "custom" && (
+              <div className="flex items-center gap-2 text-[12px] text-gray-600">
+                <label className="flex items-center gap-1.5">
+                  {t("an.from")}
+                  <input
+                    type="date"
+                    value={customFrom}
+                    max={customTo}
+                    onChange={(e) => setCustomFrom(e.target.value)}
+                    className="h-9 rounded-lg border border-[#e6e1d8] bg-white px-2 text-[13px] text-gray-900"
+                  />
+                </label>
+                <label className="flex items-center gap-1.5">
+                  {t("an.to")}
+                  <input
+                    type="date"
+                    value={customTo}
+                    min={customFrom}
+                    max={isoDay(new Date())}
+                    onChange={(e) => setCustomTo(e.target.value)}
+                    className="h-9 rounded-lg border border-[#e6e1d8] bg-white px-2 text-[13px] text-gray-900"
+                  />
+                </label>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Stats */}
+        <div className="grid grid-cols-2 overflow-hidden rounded-2xl border border-[#ebe7e0] bg-white lg:grid-cols-4">
+          <div className="bg-[#fbeae2] px-5 py-4">
+            <p className="text-[12px] font-medium text-[#9a3f1e]">{t("an.unitsSold")}</p>
+            <p className="font-display mt-1 text-2xl font-bold tabular-nums text-gray-900">{loading ? dash : data.units}</p>
+            <p className="mt-1 text-[11px] text-[#9a3f1e]">{rangeLabel}</p>
+          </div>
+          <div className="border-l border-[#f0ece5] px-5 py-4">
+            <p className="text-[12px] font-medium text-gray-600">{t("an.bestSeller")}</p>
+            <p className="font-display mt-1 truncate text-xl font-bold text-gray-900 sm:text-2xl">{best && !loading ? best.name : dash}</p>
+            <p className="mt-1 text-[11px] text-gray-500">{best && !loading ? t("an.unitsCount", { count: best.units }) : " "}</p>
+          </div>
+          <div className="border-t border-[#f0ece5] px-5 py-4 lg:border-l lg:border-t-0">
+            <p className="text-[12px] font-medium text-gray-600">{t("an.topCategory")}</p>
+            <p className="font-display mt-1 truncate text-xl font-bold text-gray-900 sm:text-2xl">{topCat && !loading ? topCat.name : dash}</p>
+            <p className="mt-1 text-[11px] text-gray-500">{topCat && !loading ? t("an.pctOfUnits", { pct: topCat.pct }) : " "}</p>
+          </div>
+          <div className="border-l border-t border-[#f0ece5] px-5 py-4 lg:border-t-0">
+            <p className="text-[12px] font-medium text-gray-600">{t("an.categoriesSold")}</p>
+            <p className="font-display mt-1 text-2xl font-bold tabular-nums text-gray-900">{loading ? dash : categoriesSold}</p>
+            <p className="mt-1 text-[11px] text-gray-500">{data.shopCategories > 0 ? t("an.ofInShop", { total: data.shopCategories }) : " "}</p>
+          </div>
+        </div>
+
+        {/* Sales chart */}
+        <section className="rounded-2xl border border-[#ebe7e0] bg-white px-5 pb-4 pt-4">
+          <div className="mb-3 flex items-center justify-between gap-3">
+            <h2 className="font-display text-[15px] font-bold text-gray-900">{byHour ? t("an.salesByHour") : t("an.salesByDay")}</h2>
+            <span className="text-[12px] text-gray-500">{t("an.netSalesAxis")}</span>
+          </div>
+          <div className="h-[220px] sm:h-[240px]">
+            {loading ? (
+              <div className="flex h-full items-center justify-center text-sm text-gray-400">{t("an.loading")}</div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={data.points} margin={{ top: 8, right: 8, left: -8, bottom: 0 }}>
                   <defs>
-                    <linearGradient id="colorSales" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#111827" stopOpacity={0.35} />
-                      <stop offset="95%" stopColor="#111827" stopOpacity={0.02} />
+                    <linearGradient id="salesFill" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="#c4552c" stopOpacity={0.18} />
+                      <stop offset="100%" stopColor="#c4552c" stopOpacity={0} />
                     </linearGradient>
                   </defs>
-                  <CartesianGrid
-                    strokeDasharray="3 3"
-                    vertical={false}
-                    stroke="#f0f0f0"
-                  />
+                  <CartesianGrid vertical={false} stroke="#f0ece5" />
                   <XAxis
-                    dataKey="name"
-                    axisLine={false}
+                    dataKey="label"
                     tickLine={false}
+                    axisLine={false}
+                    interval={byHour ? 2 : tickEvery}
                     tick={{ fontSize: 11, fill: "#6b7280" }}
-                    dy={8}
+                    dy={6}
                   />
                   <YAxis
-                    axisLine={false}
                     tickLine={false}
-                    tick={{ fontSize: 11, fill: "#6b7280" }}
-                    tickFormatter={(value) =>
-                      value >= 1000
-                        ? `৳${(value / 1000).toFixed(1)}k`
-                        : `৳${value}`
-                    }
+                    axisLine={false}
+                    width={52}
+                    tick={{ fontSize: 11, fill: "#9ca3af" }}
+                    tickFormatter={compactTaka}
                   />
                   <Tooltip
-                    contentStyle={{
-                      backgroundColor: "#111827",
-                      borderRadius: "12px",
-                      border: "none",
-                      color: "#fff",
+                    cursor={{ stroke: "#e2ddd4" }}
+                    content={({ active, payload }) => {
+                      if (!active || !payload?.length) return null;
+                      const pt = payload[0].payload as Point;
+                      return (
+                        <div className="rounded-xl bg-gray-900 px-3 py-2 text-white shadow-lg">
+                          <p className="text-[11px] text-gray-300">{pt.label}</p>
+                          <p className="text-[13px] font-bold tabular-nums">
+                            {t("an.netSales")}: ৳{formatBDT(pt.sales)}
+                          </p>
+                          <p className="text-[11px] text-gray-300">{t("an.orders", { count: pt.orders })}</p>
+                        </div>
+                      );
                     }}
-                    itemStyle={{ color: "#fff", fontSize: "12px" }}
-                    labelStyle={{
-                      color: "#9ca3af",
-                      marginBottom: "4px",
-                      fontSize: "11px",
-                    }}
-                    formatter={(value: unknown) => [
-                      `৳${formatBDT(Number(value) || 0)}`,
-                      "",
-                    ]}
                   />
                   <Area
                     type="monotone"
                     dataKey="sales"
-                    name="Sales"
-                    stroke="#111827"
-                    strokeWidth={2.5}
-                    fillOpacity={1}
-                    fill="url(#colorSales)"
-                  />
-                  <Area
-                    type="monotone"
-                    dataKey="profit"
-                    name="Gross Profit"
-                    stroke="#059669"
-                    strokeWidth={2}
-                    fill="transparent"
+                    stroke="#c4552c"
+                    strokeWidth={2.25}
+                    fill="url(#salesFill)"
+                    dot={false}
+                    activeDot={{ r: 4, fill: "#c4552c", stroke: "#fff", strokeWidth: 2 }}
                   />
                 </AreaChart>
               </ResponsiveContainer>
-            </div>
+            )}
           </div>
+        </section>
 
-          {/* Bottom Grid */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 pb-6">
-            {/* Top Selling Products */}
-            <div className="bg-white p-5 sm:p-6 rounded-2xl border border-gray-200/80">
-              <div className="flex justify-between items-center mb-5">
-                <h3 className="text-sm font-bold text-gray-900 uppercase tracking-wider">
-                  Top Selling Products
-                </h3>
-                <span className="text-xs font-semibold text-gray-500">
-                  Units Sold
-                </span>
-              </div>
-
-              {topProducts.length === 0 ? (
-                <p className="text-sm text-gray-400 py-6 text-center">
-                  No item data available.
-                </p>
-              ) : (
-                <div className="space-y-4">
-                  {topProducts.map((product, idx) => (
-                    <div key={idx}>
-                      <div className="flex justify-between gap-2 text-sm font-semibold text-gray-900 mb-1.5">
-                        <span className="truncate">{product.name}</span>
-                        <span className="shrink-0 font-bold">
-                          {product.units}
-                        </span>
-                      </div>
-                      <div className="w-full bg-gray-100 rounded-full h-2">
-                        <div
-                          className="bg-gray-900 h-2 rounded-full"
-                          style={{ width: `${product.percentage}%` }}
-                        />
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
+        {/* Rankings */}
+        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
+          <section className="rounded-2xl border border-[#ebe7e0] bg-white p-5">
+            <div className="mb-4 flex items-center justify-between gap-3">
+              <h2 className="font-display text-[15px] font-bold text-gray-900">{t("an.topProducts")}</h2>
+              <span className="text-[12px] text-gray-500">{t("an.unitsShare")}</span>
             </div>
+            {loading ? <p className="py-6 text-center text-sm text-gray-400">{t("an.loading")}</p> : <RankList items={data.products} empty={t("an.noSales")} />}
+            <Link
+              href="/dashboard/products"
+              className="mt-5 inline-flex items-center gap-1.5 text-[13px] font-semibold text-gray-900 hover:text-[#c4552c]"
+            >
+              {t("an.seeAll")}
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+          </section>
 
-            {/* Sales by Category */}
-            <div className="bg-white p-5 sm:p-6 rounded-2xl border border-gray-200/80">
-              <h3 className="text-sm font-bold text-gray-900 uppercase tracking-wider mb-4">
-                Units by Category
-              </h3>
-
-              {categoryData.length === 0 ? (
-                <p className="text-sm text-gray-400 py-6 text-center">
-                  No category breakdown available.
-                </p>
-              ) : (
-                <div className="flex flex-col sm:flex-row items-center gap-6">
-                  <div className="w-44 h-44 relative shrink-0">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <PieChart>
-                        <Pie
-                          data={categoryData}
-                          cx="50%"
-                          cy="50%"
-                          innerRadius={52}
-                          outerRadius={74}
-                          paddingAngle={2}
-                          dataKey="units"
-                          stroke="none"
-                        >
-                          {categoryData.map((entry, index) => (
-                            <Cell key={`cell-${index}`} fill={entry.color} />
-                          ))}
-                        </Pie>
-                      </PieChart>
-                    </ResponsiveContainer>
-                    <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-                      <span className="text-xl font-black text-gray-900">
-                        {totalUnits}
-                      </span>
-                      <span className="text-[10px] text-gray-500 font-semibold uppercase">
-                        Units
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="flex-1 w-full space-y-3">
-                    {categoryData.map((cat, idx) => (
-                      <div
-                        key={idx}
-                        className="flex items-center justify-between gap-2"
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <span
-                            className="w-3 h-3 rounded-xs shrink-0"
-                            style={{ backgroundColor: cat.color }}
-                          />
-                          <span className="text-sm font-semibold text-gray-800 truncate">
-                            {cat.name}
-                          </span>
-                        </div>
-                        <span className="text-sm font-bold text-gray-600 shrink-0">
-                          {cat.units} ({cat.percentage}%)
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
+          <section className="rounded-2xl border border-[#ebe7e0] bg-white p-5">
+            <div className="mb-4 flex items-center justify-between gap-3">
+              <h2 className="font-display text-[15px] font-bold text-gray-900">{t("an.byCategory")}</h2>
+              <span className="text-[12px] text-gray-500">{t("an.unitsCount", { count: data.units })}</span>
             </div>
-          </div>
-        </>
-      )}
+            {loading ? <p className="py-6 text-center text-sm text-gray-400">{t("an.loading")}</p> : <RankList items={data.categories} empty={t("an.noSales")} />}
+          </section>
+        </div>
+      </div>
     </div>
   );
 }

@@ -3,28 +3,22 @@
 import React, { useState, useEffect, useCallback, useMemo } from "react";
 import Link from "next/link";
 import {
-  Coins,
-  Search,
-  Filter,
-  ArrowUpDown,
-  Phone,
-  Clock,
+  Check,
   CheckCircle2,
-  AlertCircle,
-  Receipt,
-  Printer,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
-  RotateCcw,
-  RefreshCw,
   ExternalLink,
-  Users,
-  ShoppingBag,
-  CreditCard,
-  Banknote,
-  Smartphone,
-  Eye,
+  Phone,
+  Printer,
+  Receipt,
+  RefreshCw,
+  Search,
+  Store,
 } from "lucide-react";
+import { useTranslation } from "@/lib/i18n";
+
+const LOCALE = "en" as const;
 import { createClient } from "@/utils/supabase/client";
 import { formatBDT, roundMoney } from "@/lib/calculations";
 import CollectDueModal, { CollectDueOrder } from "@/components/CollectDueModal";
@@ -86,6 +80,7 @@ const getOrderTotal = (o: DueOrder): number => {
 };
 
 export default function DuesPage() {
+  const { t } = useTranslation(LOCALE);
   const supabase = useMemo(() => createClient(), []);
 
   const [orders, setOrders] = useState<DueOrder[]>([]);
@@ -136,7 +131,8 @@ export default function DuesPage() {
   }, [supabase]);
 
   useEffect(() => {
-    fetchDuesData();
+    const id = setTimeout(() => void fetchDuesData(), 0);
+    return () => clearTimeout(id);
   }, [fetchDuesData]);
 
   // Overall Global Stats
@@ -293,11 +289,11 @@ export default function DuesPage() {
 
     // Show toast with receipt action
     setSuccessToast({
-      message: `Successfully collected ৳${formatBDT(
-        paymentDetails.amount_paid
-      )} from ${updatedOrder.customer_name}! Remaining due: ৳${formatBDT(
-        paymentDetails.remaining_due
-      )}.`,
+      message: t("dues.collected", {
+        amount: formatBDT(paymentDetails.amount_paid),
+        name: updatedOrder.customer_name || t("dues.walkIn"),
+        remaining: formatBDT(paymentDetails.remaining_due),
+      }),
       receipt: updatedOrder,
     });
 
@@ -342,673 +338,368 @@ export default function DuesPage() {
     });
   };
 
+  const counts = (() => {
+    let active = 0, partial = 0, unpaid = 0;
+    for (const o of orders) {
+      const due = Number(o.due_amount) || 0;
+      if (due <= 0) continue;
+      active += 1;
+      if (o.payment_status === "Unpaid") unpaid += 1;
+      else partial += 1;
+    }
+    return { active, partial, unpaid };
+  })();
+
+  const tabs: { value: typeof statusFilter; label: string; count?: number }[] = [
+    { value: "all_dues", label: t("dues.tabActive"), count: counts.active },
+    { value: "partial", label: t("dues.tabPartial"), count: counts.partial },
+    { value: "unpaid", label: t("dues.tabUnpaid"), count: counts.unpaid },
+    { value: "settled", label: t("dues.tabSettled") },
+  ];
+
+  const statusPill = (o: DueOrder) => {
+    const due = Number(o.due_amount) || 0;
+    if (due <= 0) return <span className="rounded-full bg-[#e7f3ea] px-2 py-0.5 text-[11px] font-semibold text-[#2f7d4f]">{t("dues.statusPaid")}</span>;
+    if (o.payment_status === "Unpaid") return <span className="rounded-full bg-red-50 px-2 py-0.5 text-[11px] font-semibold text-red-700">{t("dues.statusUnpaid")}</span>;
+    return <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">{t("dues.statusPartial")}</span>;
+  };
+
+  const customerHref = (name: string) => `/dashboard/customers/${encodeURIComponent(name || "Customer")}`;
+  const paidOf = (o: DueOrder) => Number(o.paid_amount || o.amount_received) || 0;
+  const isEmpty = viewMode === "orders" ? sortedOrders.length === 0 : customerSummaries.length === 0;
+  const nobodyOwes = !searchQuery.trim() && statusFilter !== "settled";
+
+  const collectButtons = (o: DueOrder) => (
+    <>
+      <button
+        type="button"
+        onClick={() => handleOpenCollectDue(o, "partial")}
+        className="min-h-[34px] rounded-lg border border-[#e6e1d8] bg-white px-3 text-[12px] font-semibold text-gray-800 hover:bg-[#faf8f5]"
+      >
+        {t("dues.collect")}
+      </button>
+      <button
+        type="button"
+        onClick={() => handleOpenCollectDue(o, "full")}
+        className="min-h-[34px] rounded-lg bg-[#c4552c] px-3 text-[12px] font-semibold text-white hover:bg-[#ad4823]"
+      >
+        {t("dues.collectAll")}
+      </button>
+    </>
+  );
+
   return (
-    <div className="flex-1 h-full overflow-y-auto bg-[#faf9f6] p-4 sm:p-6 lg:p-8 no-scrollbar">
-      {/* Top Banner & Header */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
-        <div>
-          <div className="flex items-center gap-2 text-xs font-bold text-amber-700 uppercase tracking-wider mb-1">
-            <Coins className="w-4 h-4" />
-            <span>Accounts Receivable</span>
+    <div className="flex-1 h-full overflow-y-auto bg-[#f6f4f0] no-scrollbar">
+      <div className="mx-auto max-w-[1100px] space-y-4 px-4 py-5 sm:px-6 lg:px-8 lg:py-7">
+        {/* Header */}
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h1 className="font-display text-[26px] font-bold leading-tight text-gray-900">{t("dues.title")}</h1>
+            <p className="mt-0.5 text-[13px] text-gray-500">{t("dues.subtitle")}</p>
           </div>
-          <h1 className="text-2xl sm:text-3xl font-black text-gray-900 tracking-tight">
-            Customer Dues Management
-          </h1>
-          <p className="text-xs sm:text-sm text-gray-500 font-medium mt-0.5">
-            Track customer balances, collect partial or full dues, and issue payment receipts.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={fetchDuesData}
-            aria-label="Refresh dues list"
-            className="min-h-[42px] px-3.5 py-2 bg-white border border-gray-200 hover:bg-gray-50 text-gray-700 rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-2xs transition-colors"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
-            <span className="hidden sm:inline">Refresh</span>
-          </button>
-          <Link
-            href="/dashboard/pos"
-            className="min-h-[42px] px-4 py-2 bg-black text-white hover:bg-gray-800 rounded-xl text-xs font-bold flex items-center gap-2 shadow-2xs transition-colors"
-          >
-            <ShoppingBag className="w-3.5 h-3.5" />
-            <span>Open POS</span>
-          </Link>
-        </div>
-      </div>
-
-      {/* Success Notification Toast with Quick Print Receipt */}
-      {successToast && (
-        <div className="mb-6 p-4 bg-emerald-50 border border-emerald-200 rounded-2xl flex flex-wrap items-center justify-between gap-3 shadow-xs animate-in slide-in-from-top-2 duration-150">
-          <div className="flex items-center gap-2.5">
-            <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
-            <p className="text-xs sm:text-sm font-bold text-emerald-900">
-              {successToast.message}
-            </p>
-          </div>
-          {successToast.receipt && (
+          <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => setReceiptOrder(successToast.receipt!)}
-              className="min-h-[38px] px-4 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-2xs transition-colors"
+              onClick={fetchDuesData}
+              aria-label={t("dues.refresh")}
+              title={t("dues.refresh")}
+              className="flex h-10 w-10 items-center justify-center rounded-xl border border-[#e6e1d8] bg-white text-gray-700 hover:bg-[#faf8f5]"
             >
-              <Printer className="w-3.5 h-3.5" />
-              <span>Print Updated Receipt</span>
+              <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
             </button>
-          )}
+            <Link
+              href="/dashboard/pos"
+              className="flex min-h-[40px] items-center gap-2 rounded-xl bg-[#c4552c] px-4 text-[13px] font-semibold text-white hover:bg-[#ad4823]"
+            >
+              <Store className="h-4 w-4" />
+              <span>{t("dues.openPos")}</span>
+            </Link>
+          </div>
         </div>
-      )}
 
-      {/* Primary KPI Stats Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
-        {/* Total Outstanding Dues */}
-        <div className="bg-white rounded-2xl border border-gray-200/80 p-5 shadow-2xs flex flex-col justify-between">
-          <div className="flex justify-between items-start mb-2">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-gray-500">
-              Total Outstanding Due
-            </span>
-            <div className="w-9 h-9 rounded-xl bg-amber-50 flex items-center justify-center border border-amber-200/80 text-amber-700">
-              <Coins className="w-4 h-4" />
+        {successToast && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#cfe5d6] bg-[#e7f3ea] p-4">
+            <div className="flex items-center gap-2.5">
+              <CheckCircle2 className="h-5 w-5 shrink-0 text-[#2f7d4f]" />
+              <p className="text-[13px] font-semibold text-[#1f5a37]">{successToast.message}</p>
             </div>
-          </div>
-          <div className="text-2xl sm:text-3xl font-black text-amber-700">
-            ৳{formatBDT(stats.totalOutstanding)}
-          </div>
-          <p className="text-[11px] text-gray-400 font-semibold mt-1">
-            Across all active customer orders
-          </p>
-        </div>
-
-        {/* Customers with Dues */}
-        <div className="bg-white rounded-2xl border border-gray-200/80 p-5 shadow-2xs flex flex-col justify-between">
-          <div className="flex justify-between items-start mb-2">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-gray-500">
-              Customers With Due
-            </span>
-            <div className="w-9 h-9 rounded-xl bg-blue-50 flex items-center justify-center border border-blue-200/80 text-blue-700">
-              <Users className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="text-2xl sm:text-3xl font-black text-gray-900">
-            {stats.uniqueCustomersCount}
-          </div>
-          <p className="text-[11px] text-gray-400 font-semibold mt-1">
-            Distinct customers with unpaid balance
-          </p>
-        </div>
-
-        {/* Total Pending Due Orders */}
-        <div className="bg-white rounded-2xl border border-gray-200/80 p-5 shadow-2xs flex flex-col justify-between">
-          <div className="flex justify-between items-start mb-2">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-gray-500">
-              Pending Due Orders
-            </span>
-            <div className="w-9 h-9 rounded-xl bg-purple-50 flex items-center justify-center border border-purple-200/80 text-purple-700">
-              <Clock className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="text-2xl sm:text-3xl font-black text-gray-900">
-            {stats.pendingCount}
-          </div>
-          <p className="text-[11px] text-gray-400 font-semibold mt-1">
-            Orders awaiting settlement
-          </p>
-        </div>
-      </div>
-
-      {/* Search, Tabs & View Controls */}
-      <div className="bg-white rounded-2xl border border-gray-200/80 p-4 sm:p-5 mb-6 space-y-4 shadow-2xs">
-        {/* Top Controls Row */}
-        <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
-          {/* Search Box */}
-          <div className="relative flex-1">
-            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => {
-                setSearchQuery(e.target.value);
-                setCurrentPage(1);
-              }}
-              placeholder="Search by customer name, mobile phone, or order ID..."
-              className="w-full min-h-[44px] pl-10 pr-4 bg-gray-50 border border-gray-200 rounded-xl text-xs sm:text-sm text-gray-900 placeholder:text-gray-400 focus:outline-none focus:bg-white focus:border-black transition-colors"
-            />
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {/* View Mode Toggle: Orders vs Customers */}
-            <div className="bg-gray-100 p-1 rounded-xl flex items-center text-xs font-bold">
+            <div className="flex items-center gap-2">
+              {successToast.receipt && (
+                <button
+                  type="button"
+                  onClick={() => setReceiptOrder(successToast.receipt!)}
+                  className="flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[#2f7d4f] px-3.5 text-[12px] font-semibold text-white hover:bg-[#276942]"
+                >
+                  <Printer className="h-3.5 w-3.5" />
+                  {t("dues.printReceipt")}
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => setViewMode("orders")}
-                className={`min-h-[36px] px-3.5 rounded-lg transition-all ${
-                  viewMode === "orders"
-                    ? "bg-white text-gray-900 shadow-2xs"
-                    : "text-gray-500 hover:text-gray-900"
-                }`}
+                onClick={() => setSuccessToast(null)}
+                className="min-h-[36px] rounded-xl px-3 text-[12px] font-semibold text-[#1f5a37] hover:bg-white/60"
               >
-                By Order
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode("customers")}
-                className={`min-h-[36px] px-3.5 rounded-lg transition-all ${
-                  viewMode === "customers"
-                    ? "bg-white text-gray-900 shadow-2xs"
-                    : "text-gray-500 hover:text-gray-900"
-                }`}
-              >
-                By Customer
+                {t("dues.dismiss")}
               </button>
             </div>
+          </div>
+        )}
 
-            {/* Sort Dropdown */}
-            <div className="relative">
-              <select
-                value={sortOrder}
-                onChange={(e) => {
-                  setSortOrder(e.target.value as any);
-                  setCurrentPage(1);
-                }}
-                className="min-h-[42px] appearance-none pl-3.5 pr-8 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold text-gray-700 focus:outline-none cursor-pointer"
-              >
-                <option value="highest">Highest Due First</option>
-                <option value="oldest">Oldest Due First</option>
-                <option value="newest">Newest Due First</option>
-              </select>
-              <ArrowUpDown className="absolute right-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400 pointer-events-none" />
+        {/* Summary */}
+        <div className="grid grid-cols-1 overflow-hidden rounded-2xl border border-[#ebe7e0] bg-white sm:grid-cols-3">
+          <div className="bg-[#fbeae2] px-5 py-4">
+            <p className="text-[12px] font-medium text-[#9a3f1e]">{t("dues.outstanding")}</p>
+            <p className="font-display mt-1 text-2xl font-bold tabular-nums text-gray-900">৳{formatBDT(stats.totalOutstanding)}</p>
+            <p className="mt-1 text-[11px] text-[#9a3f1e]">{t("dues.outstandingSub")}</p>
+          </div>
+          <div className="grid grid-cols-2 sm:contents">
+            <div className="border-[#f0ece5] px-5 py-4 sm:border-l">
+              <p className="text-[12px] font-medium text-gray-600">{t("dues.customersWithDues")}</p>
+              <p className="font-display mt-1 text-2xl font-bold tabular-nums text-gray-900">{stats.uniqueCustomersCount}</p>
+              <p className="mt-1 text-[11px] text-gray-500">{t("dues.customersSub")}</p>
+            </div>
+            <div className="border-l border-[#f0ece5] px-5 py-4">
+              <p className="text-[12px] font-medium text-gray-600">{t("dues.ordersWaiting")}</p>
+              <p className="font-display mt-1 text-2xl font-bold tabular-nums text-gray-900">{stats.pendingCount}</p>
+              <p className="mt-1 text-[11px] text-gray-500">{t("dues.ordersSub")}</p>
             </div>
           </div>
         </div>
 
-        {/* Status Filter Tabs */}
-        <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-gray-100">
-          {[
-            { id: "all_dues", label: "Active Dues" },
-            { id: "partial", label: "Partial Due" },
-            { id: "unpaid", label: "Fully Unpaid" },
-            { id: "settled", label: "Settled / History" },
-          ].map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => {
-                setStatusFilter(tab.id as any);
-                setCurrentPage(1);
-              }}
-              className={`min-h-[36px] px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all ${
-                statusFilter === tab.id
-                  ? "bg-black text-white shadow-2xs"
-                  : "bg-gray-50 text-gray-600 hover:bg-gray-100"
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Main Content: Orders View or Customer Grouped View */}
-      {viewMode === "orders" ? (
-        /* ================= ORDER-BASED LIST ================= */
-        <div className="bg-white rounded-2xl border border-gray-200/80 overflow-hidden shadow-2xs">
-          <div className="px-5 py-4 border-b border-gray-100 flex justify-between items-center">
-            <h2 className="text-sm font-bold text-gray-900">
-              Due Orders ({sortedOrders.length})
-            </h2>
+        {/* List */}
+        <section className="overflow-hidden rounded-2xl border border-[#ebe7e0] bg-white">
+          <div className="space-y-3 border-b border-[#f0ece5] p-3">
+            <div className="flex flex-col gap-2 md:flex-row md:items-center">
+              <div className="relative flex-1">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setCurrentPage(1);
+                  }}
+                  placeholder={t("dues.search")}
+                  aria-label={t("dues.search")}
+                  className="h-10 w-full rounded-xl bg-[#f6f4f0] pl-9 pr-3 text-[13px] text-gray-900 placeholder:text-gray-400 focus:outline-none focus:ring-1 focus:ring-[#c4552c]"
+                />
+              </div>
+              <div className="flex items-center gap-2">
+                <div className="inline-flex rounded-xl bg-[#f1eee8] p-1">
+                  {(["orders", "customers"] as const).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setViewMode(m)}
+                      className={`min-h-[32px] rounded-lg px-3 text-[12px] font-semibold ${viewMode === m ? "bg-white text-gray-900 shadow-sm" : "text-gray-600"}`}
+                    >
+                      {m === "orders" ? t("dues.byOrder") : t("dues.byCustomer")}
+                    </button>
+                  ))}
+                </div>
+                <div className="relative">
+                  <select
+                    value={sortOrder}
+                    onChange={(e) => setSortOrder(e.target.value as typeof sortOrder)}
+                    aria-label={t("dues.sortHighest")}
+                    className="h-10 appearance-none rounded-xl border border-[#e6e1d8] bg-white pl-3 pr-8 text-[12px] font-semibold text-gray-800 outline-none focus:border-[#c4552c]"
+                  >
+                    <option value="highest">{t("dues.sortHighest")}</option>
+                    <option value="oldest">{t("dues.sortOldest")}</option>
+                    <option value="newest">{t("dues.sortNewest")}</option>
+                  </select>
+                  <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-500" />
+                </div>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {tabs.map((tab) => (
+                <button
+                  key={tab.value}
+                  type="button"
+                  onClick={() => {
+                    setStatusFilter(tab.value);
+                    setCurrentPage(1);
+                  }}
+                  className={`min-h-[32px] rounded-full px-3 text-[12px] font-semibold transition-colors ${
+                    statusFilter === tab.value ? "bg-gray-900 text-white" : "border border-[#e6e1d8] bg-white text-gray-700 hover:bg-[#faf8f5]"
+                  }`}
+                >
+                  {tab.label}
+                  {tab.count !== undefined && <span className={`ml-1 ${statusFilter === tab.value ? "text-gray-300" : "text-gray-400"}`}>{tab.count}</span>}
+                </button>
+              ))}
+            </div>
           </div>
 
-          {loading ? (
-            <div className="py-16 text-center text-sm text-gray-400 flex flex-col items-center gap-2">
-              <RefreshCw className="w-5 h-5 animate-spin" />
-              <span>Loading dues data...</span>
-            </div>
-          ) : sortedOrders.length === 0 ? (
-            <div className="py-16 px-4 text-center text-sm text-gray-400">
-              No orders found matching this filter.
-            </div>
-          ) : (
+          {loading && orders.length === 0 ? (
+            <p className="py-14 text-center text-sm text-gray-400">{t("dues.loading")}</p>
+          ) : isEmpty ? (
+            nobodyOwes ? (
+              <div className="flex flex-col items-center px-6 py-12 text-center">
+                <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-[#e7f3ea] text-[#2f7d4f]">
+                  <Check className="h-5 w-5" />
+                </div>
+                <h3 className="font-display text-base font-bold text-gray-900">{t("dues.emptyTitle")}</h3>
+                <p className="mt-1.5 max-w-sm text-[12px] leading-relaxed text-gray-600">{t("dues.emptyBody")}</p>
+                <Link
+                  href="/dashboard/pos"
+                  className="mt-4 inline-flex min-h-[38px] items-center gap-2 rounded-xl border border-[#e6e1d8] bg-white px-4 text-[12px] font-semibold text-gray-900 hover:bg-[#faf8f5]"
+                >
+                  <Store className="h-4 w-4" />
+                  {t("dues.openPos")}
+                </Link>
+              </div>
+            ) : (
+              <p className="py-14 text-center text-sm text-gray-500">{t("dues.emptyFilter")}</p>
+            )
+          ) : viewMode === "orders" ? (
             <>
-              {/* Mobile Card List */}
-              <div className="md:hidden divide-y divide-gray-100">
-                {paginatedOrders.map((order) => {
-                  const total = getOrderTotal(order);
-                  const paid =
-                    Number(order.paid_amount || order.amount_received) || 0;
-                  const due = Number(order.due_amount) || 0;
-
+              <div className="divide-y divide-[#f4f1ec]">
+                {paginatedOrders.map((o) => {
+                  const due = Number(o.due_amount) || 0;
                   return (
-                    <div key={order.id} className="p-4 space-y-3">
-                      <div className="flex justify-between items-start">
-                        <div>
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-xs font-black font-mono text-gray-900">
-                              {shortId(order.id)}
-                            </span>
-                            <span
-                              className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
-                                due > 0
-                                  ? "bg-amber-100 text-amber-800"
-                                  : "bg-emerald-100 text-emerald-800"
-                              }`}
-                            >
-                              {due > 0 ? "Due Active" : "Paid"}
-                            </span>
+                    <div key={o.id} className="flex flex-col gap-3 px-4 py-3.5 md:flex-row md:items-center">
+                      <div className="flex min-w-0 flex-1 items-center gap-3">
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#f1eee8] text-[13px] font-bold text-gray-700">
+                          {(o.customer_name || "?").trim().charAt(0).toUpperCase()}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Link href={customerHref(o.customer_name)} className="truncate text-sm font-semibold text-gray-900 hover:underline">
+                              {o.customer_name || t("dues.walkIn")}
+                            </Link>
+                            {statusPill(o)}
                           </div>
-                          <Link
-                            href={`/dashboard/customers/${encodeURIComponent(
-                              order.customer_name || "Customer"
-                            )}`}
-                            className="text-sm font-black text-gray-900 hover:underline block mt-0.5"
-                          >
-                            {order.customer_name || "Walk-in Customer"}
-                          </Link>
-                          {order.customer_mobile && (
-                            <a
-                              href={`tel:${order.customer_mobile}`}
-                              className="text-xs text-gray-500 font-mono flex items-center gap-1 mt-0.5"
-                            >
-                              <Phone className="w-3 h-3 text-gray-400" />
-                              <span>{order.customer_mobile}</span>
-                            </a>
-                          )}
-                          <p className="text-[11px] text-gray-400 mt-0.5">
-                            {formatDate(order.created_at)}
+                          <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[11px] text-gray-500">
+                            <span className="font-mono">{shortId(o.id)}</span>
+                            <span>{formatDate(o.created_at)}</span>
+                            {o.customer_mobile && (
+                              <a href={`tel:${o.customer_mobile}`} className="inline-flex items-center gap-1 hover:text-gray-900">
+                                <Phone className="h-3 w-3" />
+                                {o.customer_mobile}
+                              </a>
+                            )}
                           </p>
                         </div>
-
-                        <div className="text-right">
-                          <span className="text-[10px] font-bold uppercase text-gray-400 block">
-                            Due Amount
-                          </span>
-                          <span
-                            className={`text-lg font-black ${
-                              due > 0 ? "text-amber-700" : "text-gray-900"
-                            }`}
-                          >
-                            {due > 0 ? `৳${formatBDT(due)}` : "৳0"}
-                          </span>
-                          <span className="text-[11px] text-gray-500 block">
-                            of ৳{formatBDT(total)}
-                          </span>
+                      </div>
+                      <div className="grid grid-cols-3 gap-4 text-right md:w-[300px]">
+                        <div>
+                          <p className="text-[10px] text-gray-500">{t("dues.bill")}</p>
+                          <p className="text-[13px] font-semibold tabular-nums text-gray-800">৳{formatBDT(getOrderTotal(o))}</p>
+                        </div>
+                        <div>
+                          <p className="text-[10px] text-gray-500">{t("dues.paid")}</p>
+                          <p className="text-[13px] font-semibold tabular-nums text-[#2f7d4f]">৳{formatBDT(paidOf(o))}</p>
+                        </div>
+                        <div>
+                          <p className="text-[10px] text-gray-500">{t("dues.due")}</p>
+                          <p className={`text-[13px] font-bold tabular-nums ${due > 0 ? "text-[#c4552c]" : "text-gray-400"}`}>৳{formatBDT(due)}</p>
                         </div>
                       </div>
-
-                      <div className="flex items-center justify-between pt-1 gap-2">
+                      <div className="flex items-center justify-end gap-1.5 md:w-[230px]">
                         <button
                           type="button"
-                          onClick={() => handleViewReceipt(order)}
-                          className="min-h-[38px] px-3 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors"
+                          onClick={() => handleViewReceipt(o)}
+                          aria-label={t("dues.receipt")}
+                          title={t("dues.receipt")}
+                          className="flex h-[34px] w-[34px] items-center justify-center rounded-lg text-gray-500 hover:bg-[#f6f4f0] hover:text-gray-900"
                         >
-                          <Receipt className="w-3.5 h-3.5" />
-                          <span>Receipt</span>
+                          <Receipt className="h-4 w-4" />
                         </button>
-
-                        {due > 0 ? (
-                          <div className="flex items-center gap-1.5 flex-1">
-                            <button
-                              type="button"
-                              onClick={() => handleOpenCollectDue(order, "partial")}
-                              className="min-h-[38px] flex-1 px-2.5 py-1.5 bg-amber-500 hover:bg-amber-600 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1 shadow-2xs transition-colors"
-                            >
-                              <Clock className="w-3.5 h-3.5" />
-                              <span>Pay Partial</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleOpenCollectDue(order, "full")}
-                              className="min-h-[38px] flex-1 px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1 shadow-2xs transition-colors"
-                            >
-                              <CheckCircle2 className="w-3.5 h-3.5" />
-                              <span>Settle Full</span>
-                            </button>
-                          </div>
-                        ) : (
-                          <span className="text-xs font-bold text-emerald-700 flex items-center gap-1">
-                            <CheckCircle2 className="w-3.5 h-3.5" /> Settled
-                          </span>
-                        )}
+                        {due > 0 && collectButtons(o)}
                       </div>
                     </div>
                   );
                 })}
               </div>
-
-              {/* Desktop Table */}
-              <div className="hidden md:block overflow-x-auto">
-                <table className="w-full text-left">
-                  <thead>
-                    <tr className="border-b border-gray-100 bg-[#faf9f6]/60">
-                      {[
-                        "Order ID",
-                        "Customer",
-                        "Date",
-                        "Total Bill",
-                        "Paid",
-                        "Remaining Due",
-                        "Status",
-                        "Action",
-                      ].map((h) => (
-                        <th
-                          key={h}
-                          className={`px-5 py-3.5 text-[10px] font-bold text-gray-400 uppercase tracking-wider ${
-                            h === "Total Bill" ||
-                            h === "Paid" ||
-                            h === "Remaining Due"
-                              ? "text-right"
-                              : h === "Action"
-                              ? "text-center"
-                              : "text-left"
-                          }`}
-                        >
-                          {h}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {paginatedOrders.map((order) => {
-                      const total = getOrderTotal(order);
-                      const paid =
-                        Number(order.paid_amount || order.amount_received) || 0;
-                      const due = Number(order.due_amount) || 0;
-
-                      return (
-                        <tr
-                          key={order.id}
-                          className="border-b border-gray-50 hover:bg-gray-50/70 transition-colors"
-                        >
-                          {/* Order ID */}
-                          <td className="px-5 py-4 whitespace-nowrap">
-                            <span className="text-xs font-bold font-mono text-gray-900 block">
-                              {shortId(order.id)}
-                            </span>
-                            <span className="text-[11px] text-gray-400">
-                              {order.payment_method || "Cash"}
-                            </span>
-                          </td>
-
-                          {/* Customer */}
-                          <td className="px-5 py-4">
-                            <Link
-                              href={`/dashboard/customers/${encodeURIComponent(
-                                order.customer_name || "Customer"
-                              )}`}
-                              className="text-sm font-bold text-gray-900 hover:underline block truncate max-w-[180px]"
-                            >
-                              {order.customer_name || "Walk-in Customer"}
-                            </Link>
-                            {order.customer_mobile ? (
-                              <a
-                                href={`tel:${order.customer_mobile}`}
-                                className="text-xs text-gray-500 font-mono hover:text-black flex items-center gap-1"
-                              >
-                                <Phone className="w-3 h-3 text-gray-400" />
-                                <span>{order.customer_mobile}</span>
-                              </a>
-                            ) : (
-                              <span className="text-[11px] text-gray-400">
-                                No phone
-                              </span>
-                            )}
-                          </td>
-
-                          {/* Date */}
-                          <td className="px-5 py-4 text-xs font-semibold text-gray-600 whitespace-nowrap">
-                            {formatDate(order.created_at)}
-                          </td>
-
-                          {/* Total Bill */}
-                          <td className="px-5 py-4 text-right whitespace-nowrap text-xs font-bold text-gray-800">
-                            ৳{formatBDT(total)}
-                          </td>
-
-                          {/* Paid */}
-                          <td className="px-5 py-4 text-right whitespace-nowrap text-xs font-bold text-gray-600">
-                            ৳{formatBDT(paid)}
-                          </td>
-
-                          {/* Due */}
-                          <td className="px-5 py-4 text-right whitespace-nowrap">
-                            <span
-                              className={`text-sm font-black ${
-                                due > 0 ? "text-amber-700" : "text-gray-400"
-                              }`}
-                            >
-                              {due > 0 ? `৳${formatBDT(due)}` : "—"}
-                            </span>
-                          </td>
-
-                          {/* Status */}
-                          <td className="px-5 py-4 whitespace-nowrap">
-                            {due > 0 ? (
-                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-800">
-                                <Clock className="w-3 h-3" /> Due Active
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-800">
-                                <CheckCircle2 className="w-3 h-3" /> Settled
-                              </span>
-                            )}
-                          </td>
-
-                          {/* Actions */}
-                          <td className="px-5 py-4 whitespace-nowrap text-center">
-                            <div className="flex items-center justify-center gap-1.5">
-                              {due > 0 ? (
-                                <>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleOpenCollectDue(order, "partial")}
-                                    className="min-h-[34px] px-2.5 py-1.5 bg-amber-500 hover:bg-amber-600 text-white rounded-xl text-xs font-bold flex items-center gap-1 shadow-2xs transition-all"
-                                    title="Pay Partial Due"
-                                  >
-                                    <Clock className="w-3.5 h-3.5" />
-                                    <span>Pay Partial</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleOpenCollectDue(order, "full")}
-                                    className="min-h-[34px] px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1 shadow-2xs transition-all"
-                                    title="Settle Full Due"
-                                  >
-                                    <CheckCircle2 className="w-3.5 h-3.5" />
-                                    <span>Settle Full</span>
-                                  </button>
-                                </>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => handleViewReceipt(order)}
-                                  className="min-h-[36px] px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-xs font-bold flex items-center gap-1 transition-colors"
-                                  title="View Receipt"
-                                >
-                                  <Receipt className="w-3.5 h-3.5" />
-                                  <span>Receipt</span>
-                                </button>
-                              )}
-
-                              {due > 0 && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleViewReceipt(order)}
-                                  className="w-9 h-9 flex items-center justify-center bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-xs transition-colors"
-                                  title="View Receipt"
-                                >
-                                  <Receipt className="w-3.5 h-3.5" />
-                                </button>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </>
-          )}
-
-          {/* Pagination */}
-          {!loading && sortedOrders.length > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 border-t border-gray-100">
-              <span className="text-xs text-gray-500 font-semibold">
-                Showing{" "}
-                {Math.min(
-                  (currentPage - 1) * ITEMS_PER_PAGE + 1,
-                  sortedOrders.length
-                )}
-                –{Math.min(currentPage * ITEMS_PER_PAGE, sortedOrders.length)} of{" "}
-                {sortedOrders.length} orders
-              </span>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                  disabled={currentPage === 1}
-                  className="w-9 h-9 flex items-center justify-center rounded-xl border border-gray-200 text-gray-600 hover:bg-gray-50 disabled:opacity-30"
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                </button>
-                <span className="px-3 text-xs font-bold text-gray-700">
-                  {currentPage} / {totalPages}
-                </span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setCurrentPage((p) => Math.min(totalPages, p + 1))
-                  }
-                  disabled={currentPage === totalPages}
-                  className="w-9 h-9 flex items-center justify-center rounded-xl border border-gray-200 text-gray-600 hover:bg-gray-50 disabled:opacity-30"
-                >
-                  <ChevronRight className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-      ) : (
-        /* ================= CUSTOMER GROUPED LIST ================= */
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {customerSummaries.length === 0 ? (
-            <div className="col-span-full bg-white rounded-2xl border border-gray-200/80 p-12 text-center text-sm text-gray-400">
-              No customer dues found matching criteria.
-            </div>
-          ) : (
-            customerSummaries.map((cust) => {
-              const oldestDueOrder = cust.orders.find(
-                (o) => (Number(o.due_amount) || 0) > 0
-              );
-
-              return (
-                <div
-                  key={cust.customer_name}
-                  className="bg-white rounded-2xl border border-gray-200/80 p-5 shadow-2xs flex flex-col justify-between space-y-4 hover:border-black/30 transition-all"
-                >
-                  <div>
-                    <div className="flex justify-between items-start gap-2 mb-2">
-                      <div className="min-w-0">
-                        <Link
-                          href={`/dashboard/customers/${encodeURIComponent(
-                            cust.customer_name
-                          )}`}
-                          className="text-base font-black text-gray-900 hover:underline block truncate"
-                        >
-                          {cust.customer_name}
-                        </Link>
-                        {cust.customer_mobile ? (
-                          <a
-                            href={`tel:${cust.customer_mobile}`}
-                            className="text-xs text-gray-500 font-mono flex items-center gap-1 mt-0.5"
-                          >
-                            <Phone className="w-3 h-3 text-gray-400" />
-                            <span>{cust.customer_mobile}</span>
-                          </a>
-                        ) : (
-                          <span className="text-[11px] text-gray-400">
-                            No phone saved
-                          </span>
-                        )}
-                      </div>
-                      <span className="px-2 py-0.5 bg-gray-100 text-gray-700 rounded-lg text-[11px] font-bold shrink-0">
-                        {cust.order_count} orders
-                      </span>
-                    </div>
-
-                    <div className="p-3.5 bg-amber-50/60 border border-amber-200/80 rounded-xl space-y-1.5 my-3">
-                      <div className="flex justify-between items-center text-xs">
-                        <span className="text-gray-500 font-medium">
-                          Total Purchases:
-                        </span>
-                        <span className="font-bold text-gray-900">
-                          ৳{formatBDT(cust.total_bill)}
-                        </span>
-                      </div>
-                      <div className="flex justify-between items-center text-xs">
-                        <span className="text-gray-500 font-medium">
-                          Already Paid:
-                        </span>
-                        <span className="font-bold text-gray-900">
-                          ৳{formatBDT(cust.total_paid)}
-                        </span>
-                      </div>
-                      <div className="flex justify-between items-center text-xs pt-1 border-t border-amber-200/80">
-                        <span className="font-bold text-amber-900 uppercase tracking-wide">
-                          Total Due:
-                        </span>
-                        <span className="text-lg font-black text-amber-800">
-                          ৳{formatBDT(cust.total_due)}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2 pt-1 border-t border-gray-100">
-                    <Link
-                      href={`/dashboard/customers/${encodeURIComponent(
-                        cust.customer_name
-                      )}`}
-                      className="min-h-[38px] px-3 bg-gray-100 hover:bg-gray-200 text-gray-800 rounded-xl text-xs font-bold flex items-center gap-1 transition-colors"
+              {totalPages > 1 && (
+                <div className="flex items-center justify-between gap-3 border-t border-[#f0ece5] px-4 py-3">
+                  <p className="text-[12px] text-gray-500">{t("dues.page", { page: currentPage, total: totalPages })}</p>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      disabled={currentPage <= 1}
+                      onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                      className="flex min-h-[34px] items-center gap-1 rounded-lg border border-[#e6e1d8] px-3 text-[12px] font-semibold text-gray-700 disabled:opacity-40"
                     >
-                      <span>Profile</span>
-                      <ExternalLink className="w-3 h-3" />
-                    </Link>
-
-                    {oldestDueOrder && cust.total_due > 0 ? (
-                      <div className="flex items-center gap-1.5 flex-1">
-                        <button
-                          type="button"
-                          onClick={() => handleOpenCollectDue(oldestDueOrder, "partial")}
-                          className="min-h-[38px] flex-1 px-2.5 py-1.5 bg-amber-500 hover:bg-amber-600 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1 shadow-2xs transition-colors"
-                        >
-                          <Clock className="w-3.5 h-3.5" />
-                          <span>Pay Partial</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleOpenCollectDue(oldestDueOrder, "full")}
-                          className="min-h-[38px] flex-1 px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1 shadow-2xs transition-colors"
-                        >
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          <span>Settle Full</span>
-                        </button>
-                      </div>
-                    ) : (
-                      <span className="text-xs font-bold text-emerald-700 flex items-center gap-1 ml-auto">
-                        <CheckCircle2 className="w-3.5 h-3.5" /> All Settled
-                      </span>
-                    )}
+                      <ChevronLeft className="h-3.5 w-3.5" />
+                      {t("dues.prev")}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={currentPage >= totalPages}
+                      onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                      className="flex min-h-[34px] items-center gap-1 rounded-lg border border-[#e6e1d8] px-3 text-[12px] font-semibold text-gray-700 disabled:opacity-40"
+                    >
+                      {t("dues.next")}
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </button>
                   </div>
                 </div>
-              );
-            })
+              )}
+            </>
+          ) : (
+            <div className="divide-y divide-[#f4f1ec]">
+              {customerSummaries.map((c) => {
+                const oldestDue = [...c.orders]
+                  .filter((o) => (Number(o.due_amount) || 0) > 0)
+                  .sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime())[0];
+                return (
+                  <div key={c.customer_name} className="flex flex-col gap-3 px-4 py-3.5 md:flex-row md:items-center">
+                    <div className="flex min-w-0 flex-1 items-center gap-3">
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#fbeae2] text-[13px] font-bold text-[#9a3f1e]">
+                        {c.customer_name.charAt(0).toUpperCase()}
+                      </div>
+                      <div className="min-w-0">
+                        <Link href={customerHref(c.customer_name)} className="block truncate text-sm font-semibold text-gray-900 hover:underline">
+                          {c.customer_name}
+                        </Link>
+                        <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[11px] text-gray-500">
+                          <span>{t("dues.ordersCount", { count: c.order_count })}</span>
+                          <span>{t("dues.lastOrder", { date: formatDate(c.last_order_date) })}</span>
+                          {c.customer_mobile && (
+                            <a href={`tel:${c.customer_mobile}`} className="inline-flex items-center gap-1 hover:text-gray-900">
+                              <Phone className="h-3 w-3" />
+                              {c.customer_mobile}
+                            </a>
+                          )}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-3 gap-4 text-right md:w-[300px]">
+                      <div>
+                        <p className="text-[10px] text-gray-500">{t("dues.bill")}</p>
+                        <p className="text-[13px] font-semibold tabular-nums text-gray-800">৳{formatBDT(c.total_bill)}</p>
+                      </div>
+                      <div>
+                        <p className="text-[10px] text-gray-500">{t("dues.paid")}</p>
+                        <p className="text-[13px] font-semibold tabular-nums text-[#2f7d4f]">৳{formatBDT(c.total_paid)}</p>
+                      </div>
+                      <div>
+                        <p className="text-[10px] text-gray-500">{t("dues.due")}</p>
+                        <p className={`text-[13px] font-bold tabular-nums ${c.total_due > 0 ? "text-[#c4552c]" : "text-gray-400"}`}>৳{formatBDT(c.total_due)}</p>
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-end gap-1.5 md:w-[230px]">
+                      <Link
+                        href={customerHref(c.customer_name)}
+                        aria-label={t("dues.viewCustomer")}
+                        title={t("dues.viewCustomer")}
+                        className="flex h-[34px] w-[34px] items-center justify-center rounded-lg text-gray-500 hover:bg-[#f6f4f0] hover:text-gray-900"
+                      >
+                        <ExternalLink className="h-4 w-4" />
+                      </Link>
+                      {oldestDue && collectButtons(oldestDue)}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           )}
-        </div>
-      )}
+        </section>
+      </div>
 
-      {/* Collect Due Modal */}
       <CollectDueModal
         isOpen={isCollectModalOpen}
         onClose={() => {
@@ -1020,14 +711,12 @@ export default function DuesPage() {
         onSuccess={handlePaymentSuccess}
       />
 
-      {/* Receipt Modal */}
       <ReceiptModal
         order={receiptOrder}
         onClose={() => setReceiptOrder(null)}
-        title="Payment Receipt"
-        primaryActionLabel="Print Receipt"
+        title={t("dues.receiptTitle")}
+        primaryActionLabel={t("dues.printReceipt")}
       />
     </div>
   );
 }
-

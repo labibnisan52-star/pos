@@ -6,7 +6,7 @@ import {
 
 export default function AnalyticsLoading() {
   return (
-    <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5 bg-gray-50">
+    <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5 bg-[#f6f4f0]">
       <PageSkeletonHeader showAction={false} />
       <StatCardsSkeleton count={4} />
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">

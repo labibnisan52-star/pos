@@ -8,7 +8,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Banknote, FileText, Landmark, Pencil, Plus, Smartphone, Trash2 } from "lucide-react";
+import { ArrowDownToLine, Banknote, ChevronRight, Download, FileText, Landmark, Minus, Pencil, Plus, Receipt, RefreshCw, Smartphone, Trash2 } from "lucide-react";
 import { useTranslation, type Locale, type TranslationKey } from "@/lib/i18n";
 import { addMonths, dhakaToday, monthStart, resolvePeriod, type PeriodPreset } from "@/lib/accounting/periods";
 import { formatTaka, fromPaisa, parseAmount, subtractMoney, sumMoney, toPaisa } from "@/lib/accounting/money";
@@ -55,9 +55,9 @@ function Money({ v, tone }: { v: number | null | undefined; tone?: "green" | "re
 
 function Panel({ title, right, children, className = "" }: { title: string; right?: React.ReactNode; children: React.ReactNode; className?: string }) {
   return (
-    <section className={`bg-white rounded-2xl border border-gray-200/80 overflow-hidden ${className}`}>
-      <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-gray-100">
-        <h2 className="text-base font-bold text-gray-900">{title}</h2>
+    <section className={`bg-white rounded-2xl border border-[#ebe7e0] overflow-hidden ${className}`}>
+      <div className="flex items-center justify-between gap-3 px-5 pt-4 pb-3">
+        <h2 className="font-display text-[15px] font-bold text-gray-900">{title}</h2>
         {right}
       </div>
       {children}
@@ -65,16 +65,31 @@ function Panel({ title, right, children, className = "" }: { title: string; righ
   );
 }
 
-function Row({ label, value, strong, sub }: { label: string; value: React.ReactNode; strong?: boolean; sub?: string }) {
+function Row({ label, value, strong, bold, sub }: { label: string; value: React.ReactNode; strong?: boolean; bold?: boolean; sub?: string }) {
   return (
-    <div className={`flex items-baseline justify-between gap-3 px-5 py-2.5 ${strong ? "bg-gray-50 border-t border-gray-100" : ""}`}>
-      <span className={`text-sm ${strong ? "font-bold text-gray-900" : "text-gray-600"}`}>
+    <div className={`flex items-center justify-between gap-3 px-5 py-2.5 border-t border-[#f4f1ec] first:border-t-0 ${strong ? "bg-[#faf8f5]" : ""}`}>
+      <span className={`text-[13px] ${strong || bold ? "font-bold text-gray-900" : "text-gray-700"}`}>
         {label}
         {sub && <span className="block text-[11px] text-gray-400 font-normal">{sub}</span>}
       </span>
-      <span className={`text-sm ${strong ? "font-black text-gray-900" : "font-semibold text-gray-800"}`}>{value}</span>
+      <span className={`text-[13px] ${strong || bold ? "font-bold text-gray-900" : "font-semibold text-gray-800"}`}>{value}</span>
     </div>
   );
+}
+
+function EqChip({ label, v, tone, show }: { label: string; v: number | undefined; tone?: "green"; show: boolean }) {
+  return (
+    <div className="rounded-xl bg-white px-3 py-2 min-w-[92px]">
+      <p className="text-[10px] text-gray-500">{label}</p>
+      <p className={`text-[13px] font-bold tabular-nums ${tone === "green" && toPaisa(v ?? 0) !== 0 ? "text-[#2f7d4f]" : "text-gray-900"}`}>
+        {show ? formatTaka(v ?? 0) : "—"}
+      </p>
+    </div>
+  );
+}
+
+function EqOp({ c }: { c: string }) {
+  return <span className="text-sm font-bold text-[#9a3f1e]">{c}</span>;
 }
 
 const ACCOUNT_ICON: Record<AccountType, React.ElementType> = { cash: Banknote, bank: Landmark, mobile: Smartphone };
@@ -872,28 +887,70 @@ export default function SimpleAccountsPage() {
   const firstError = [position, balances, pl, inventory].find((r) => r.error)?.error;
   const errorText = useErrorText();
 
+  const accTypeLabel = (a: AccountBalance) =>
+    t(a.account_type === "cash" ? "accounting.simple.typeCash" : a.account_type === "bank" ? "accounting.simple.typeBank" : "accounting.simple.typeMobileShort");
+
+  const describe = (h: HistoryRow) => {
+    const d = h.draft;
+    const me = t("accounting.simple.me");
+    const date = formatDate(h.date);
+    const acct = h.accountId ? accName(h.accountId) : "";
+    if (h.kind === "invest") {
+      const title = d.note || d.usedFor || kindLabel(h.kind);
+      return { title, meta: [kindLabel(h.kind), d.who || me, title === d.usedFor ? "" : d.usedFor, date, acct] };
+    }
+    if (h.kind === "reinvest") {
+      const title = d.note || d.usedFor || kindLabel(h.kind);
+      return { title, meta: [kindLabel(h.kind), title === d.usedFor ? "" : d.usedFor, date] };
+    }
+    if (h.kind === "withdraw") {
+      return { title: d.note || kindLabel(h.kind), meta: [kindLabel(h.kind), d.who || me, date, acct, d.extraNotes ?? ""] };
+    }
+    const category = h.text.split(" · ")[0];
+    return { title: d.note || category || kindLabel(h.kind), meta: [kindLabel(h.kind), d.note ? category : "", date, acct] };
+  };
+
+  const KIND_STYLE: Record<Kind, { icon: React.ElementType; box: string; amount: string; sign: string }> = {
+    invest: { icon: ArrowDownToLine, box: "bg-[#fbeae2] text-[#c4552c]", amount: "text-[#2f7d4f]", sign: "+" },
+    reinvest: { icon: RefreshCw, box: "bg-[#e7f3ea] text-[#2f7d4f]", amount: "text-[#2f7d4f]", sign: "+" },
+    withdraw: { icon: Minus, box: "bg-red-50 text-red-600", amount: "text-red-700", sign: "−" },
+    expense: { icon: Receipt, box: "bg-[#f1eee8] text-gray-700", amount: "text-red-700", sign: "−" },
+  };
+
+  const maxMonthProfit = Math.max(1, ...monthly.map((m) => Math.abs(m.profit)));
+  const totalCapital = eq?.external_capital ?? 0;
+
+  const tiles: { kind: Kind; label: TranslationKey; sub: TranslationKey; icon: React.ElementType; primary?: boolean }[] = [
+    { kind: "invest", label: "accounting.simple.tileInvest", sub: "accounting.simple.tileInvestSub", icon: Plus, primary: true },
+    { kind: "expense", label: "accounting.simple.tileExpense", sub: "accounting.simple.tileExpenseSub", icon: Receipt },
+    { kind: "withdraw", label: "accounting.simple.tileWithdraw", sub: "accounting.simple.tileWithdrawSub", icon: Minus },
+    { kind: "reinvest", label: "accounting.simple.tileReinvest", sub: "accounting.simple.tileReinvestSub", icon: RefreshCw },
+  ];
+
   return (
-    <div className="p-4 sm:p-6 lg:p-8 max-w-[1400px] mx-auto w-full space-y-5">
+    <div className="flex-1 bg-[#f6f4f0]">
+    <div className="p-4 sm:p-6 lg:p-8 max-w-[1200px] mx-auto w-full space-y-4">
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-black text-gray-900">{t("accounting.simple.title")}</h1>
-          <p className="text-sm text-gray-500 mt-1">{t("accounting.simple.subtitle")}</p>
+          <h1 className="font-display text-[26px] sm:text-[28px] font-bold text-gray-900 leading-tight">{t("accounting.simple.title")}</h1>
+          <p className="text-[13px] text-gray-500 mt-0.5">{t("accounting.simple.subtitle")}</p>
         </div>
         <div className="flex items-center gap-2">
-          <div className="inline-flex rounded-full border border-gray-200 bg-white p-1" role="group" aria-label={t("accounting.simple.language")}>
+          <div className="inline-flex rounded-xl border border-[#e6e1d8] bg-white p-1" role="group" aria-label={t("accounting.simple.language")}>
             {(["bn", "en"] as Locale[]).map((l) => (
               <button
                 key={l}
                 type="button"
                 onClick={() => switchLocale(l)}
-                className={`min-h-[34px] px-3 rounded-full text-xs font-bold ${locale === l ? "bg-black text-white" : "text-gray-600"}`}
+                className={`min-h-[30px] px-2.5 rounded-lg text-xs font-semibold ${locale === l ? "bg-[#fbeae2] text-[#9a3f1e]" : "text-gray-500"}`}
               >
                 {l === "bn" ? "বাং" : "EN"}
               </button>
             ))}
           </div>
-          <button type="button" onClick={exportCsv} className="min-h-[42px] px-4 rounded-xl border border-gray-200 bg-white text-sm font-bold text-gray-800 hover:bg-gray-50">
+          <button type="button" onClick={exportCsv} className="min-h-[40px] px-3.5 rounded-xl border border-[#e6e1d8] bg-white text-[13px] font-semibold text-gray-800 hover:bg-[#faf8f5] inline-flex items-center gap-2">
+            <Download className="w-4 h-4" />
             {t("accounting.simple.exportCsv")}
           </button>
         </div>
@@ -906,230 +963,232 @@ export default function SimpleAccountsPage() {
       )}
 
       {/* Equity + actions */}
-      <div className="grid grid-cols-1 xl:grid-cols-[1.4fr_1fr] gap-4">
-        <section className="bg-white rounded-2xl border border-gray-200/80 overflow-hidden">
-          <div className="px-6 py-5">
-            <p className="text-sm text-gray-500">{t("accounting.simple.ownersEquity")}</p>
-            <p className="text-4xl font-black text-gray-900 mt-1">{eq ? <Money v={eq.owner_equity} tone="auto" /> : "—"}</p>
-            <p className="text-[11px] text-gray-400 mt-1">{t("accounting.simple.ownersEquityHint")}</p>
-          </div>
-          <div className="grid grid-cols-2 border-t border-gray-100">
-            <div className="px-6 py-4 border-r border-gray-100">
-              <p className="text-sm text-gray-500">{t("accounting.simple.withdrawableProfit")}</p>
-              <p className="text-xl font-black text-emerald-700 mt-1">{eq ? <Money v={availableProfit} /> : "—"}</p>
+      <div className="grid grid-cols-1 lg:grid-cols-[1.75fr_1fr] gap-3">
+        <section className="rounded-2xl border border-[#f3cdbd] bg-[#fbeae2] p-5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <p className="text-[12px] font-medium text-[#9a3f1e]">{t("accounting.simple.ownersEquity")}</p>
+              <p className="font-display text-[32px] sm:text-[36px] font-bold leading-tight tabular-nums text-gray-900 mt-0.5">
+                {eq ? formatTaka(eq.owner_equity) : "—"}
+              </p>
             </div>
-            <div className="px-6 py-4">
-              <p className="text-sm text-gray-500">{t("accounting.simple.totalNetProfit")}</p>
-              <p className="text-xl font-black mt-1">{eq ? <Money v={eq.net_profit_all_time} tone="auto" /> : "—"}</p>
+            <div className="rounded-xl bg-white px-4 py-2.5 text-right">
+              <p className="text-[11px] text-gray-500">{t("accounting.simple.withdrawableProfit")}</p>
+              <p className="font-display text-lg font-bold tabular-nums text-[#2f7d4f]">{eq ? formatTaka(availableProfit) : "—"}</p>
             </div>
           </div>
-          <div className="grid grid-cols-3 border-t border-gray-100 bg-gray-50/60">
-            {[
-              { label: t("accounting.simple.totalInvested"), v: eq?.external_capital, tone: undefined },
-              { label: t("accounting.simple.totalWithdrawn"), v: eq?.withdrawals, tone: "red" as const },
-              { label: t("accounting.simple.reinvestment"), v: eq?.reinvested, tone: "green" as const },
-            ].map((c, i) => (
-              <div key={i} className={`px-6 py-3.5 ${i < 2 ? "border-r border-gray-100" : ""}`}>
-                <p className="text-xs text-gray-500">{c.label}</p>
-                <p className="text-base font-bold mt-0.5">{eq ? <Money v={c.v} tone={c.tone} /> : "—"}</p>
-              </div>
-            ))}
-          </div>
-        </section>
 
-        <div className="flex flex-col gap-3">
-          <div className="grid grid-cols-2 gap-3">
-            <button type="button" disabled={!ready} onClick={() => setForm("invest")} className="min-h-[56px] rounded-2xl bg-black text-white text-base font-bold hover:bg-gray-800 disabled:opacity-50">
-              {t("accounting.simple.invest")}
-            </button>
-            <button type="button" disabled={!ready} onClick={() => setForm("expense")} className="min-h-[56px] rounded-2xl bg-white border border-gray-200 text-base font-bold text-gray-900 hover:bg-gray-50 disabled:opacity-50">
-              {t("accounting.simple.addExpense")}
-            </button>
-            <button type="button" disabled={!ready} onClick={() => setForm("withdraw")} className="min-h-[56px] rounded-2xl bg-white border border-gray-200 text-base font-bold text-red-700 hover:bg-red-50 disabled:opacity-50">
-              {t("accounting.simple.withdraw")}
-            </button>
-            <button type="button" disabled={!ready} onClick={() => setForm("reinvest")} className="min-h-[56px] rounded-2xl bg-white border border-gray-200 text-base font-bold text-emerald-700 hover:bg-emerald-50 disabled:opacity-50">
-              {t("accounting.simple.reinvest")}
-            </button>
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            <EqChip show={Boolean(eq)} label={t("accounting.simple.chipInvested")} v={eq?.external_capital} />
+            <EqOp c="+" />
+            <EqChip show={Boolean(eq)} label={t("accounting.simple.netProfit")} v={eq?.net_profit_all_time} tone="green" />
+            <EqOp c="−" />
+            <EqChip show={Boolean(eq)} label={t("accounting.simple.chipWithdrawn")} v={eq?.withdrawals} />
+            <EqOp c="·" />
+            <EqChip show={Boolean(eq)} label={t("accounting.simple.chipReinvested")} v={eq?.reinvested} />
           </div>
 
-          <Panel title={t("accounting.simple.ownersTitle")}>
-            {owners.length === 0 ? (
-              <p className="px-5 py-4 text-sm text-gray-500">{t("accounting.simple.ownersEmpty")}</p>
-            ) : (
-              <>
-                <p className="px-5 pt-3 text-[11px] text-gray-500">{t("accounting.simple.ownersHint")}</p>
-                <div className="divide-y divide-gray-50">
-                  {owners.map((o) => (
-                    <button
-                      key={o.key}
-                      type="button"
-                      onClick={() => setOwnerOpen(o.key)}
-                      className="w-full text-left px-5 py-3 hover:bg-gray-50 transition-colors"
-                    >
-                      <div className="flex items-baseline justify-between gap-3">
-                        <span className="text-sm font-bold text-gray-900 truncate">{o.name}</span>
-                        <span className="text-sm font-black text-gray-900">
-                          <Money v={fromPaisa(o.inPaisa - o.outPaisa)} tone="auto" />
-                        </span>
-                      </div>
-                      <div className="mt-0.5 flex items-center justify-between gap-3 text-[11px] text-gray-500">
-                        <span>
-                          {t("accounting.simple.ownerInvested")} <Money v={fromPaisa(o.inPaisa)} /> · {t("accounting.simple.ownerTaken")}{" "}
-                          <Money v={fromPaisa(o.outPaisa)} tone="red" />
-                        </span>
-                        <span className="font-semibold text-gray-700 shrink-0">{t("accounting.simple.ownerView")} ›</span>
-                      </div>
-                    </button>
+          {(uses.length > 0 || owners.length > 0) && (
+            <div className="mt-4 border-t border-[#f3cdbd] pt-3 flex flex-wrap items-center justify-between gap-x-6 gap-y-1.5 text-[12px] text-[#7a3418]">
+              {uses.length > 0 && (
+                <p>
+                  {t("accounting.simple.investedIn")}{" "}
+                  {uses.map((u, i) => (
+                    <span key={u.name}>
+                      {i > 0 && ", "}
+                      <span className="font-semibold text-gray-900">{u.name}</span> · {formatTaka(u.amount)}
+                      {totalCapital > 0 && ` (${Math.round((u.amount / totalCapital) * 100)}%)`}
+                    </span>
                   ))}
-                </div>
-                {owners.length > 1 && (
-                  <Row
-                    strong
-                    label={t("accounting.simple.ownersTotal")}
-                    value={<Money v={fromPaisa(owners.reduce((s, o) => s + o.inPaisa - o.outPaisa, 0))} tone="auto" />}
-                  />
-                )}
-              </>
-            )}
-          </Panel>
-
-          <Panel title={t("accounting.simple.whereTitle")}>
-            {uses.length === 0 ? (
-              <p className="px-5 py-4 text-sm text-gray-500">{t("accounting.simple.investorsEmpty")}</p>
-            ) : (
-              <div className="divide-y divide-gray-50">
-                {uses.map((x) => (
-                  <Row key={x.name} label={x.name} value={<Money v={x.amount} />} />
+                </p>
+              )}
+              <div className="flex flex-wrap gap-x-4 gap-y-1">
+                {owners.map((o) => (
+                  <button
+                    key={o.key}
+                    type="button"
+                    onClick={() => setOwnerOpen(o.key)}
+                    className="inline-flex items-center gap-0.5 underline decoration-[#e0a88f] underline-offset-2 hover:text-gray-900"
+                  >
+                    {t("accounting.simple.ownerLine", { name: o.name, in: formatTaka(fromPaisa(o.inPaisa)), out: formatTaka(fromPaisa(o.outPaisa)) })}
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
                 ))}
               </div>
-            )}
-          </Panel>
+            </div>
+          )}
+        </section>
+
+        <div className="grid grid-cols-2 gap-3">
+          {tiles.map((tile) => {
+            const Icon = tile.icon;
+            return (
+              <button
+                key={tile.kind}
+                type="button"
+                disabled={!ready}
+                onClick={() => setForm(tile.kind)}
+                className={`flex items-center gap-3 rounded-2xl px-4 py-4 text-left transition-colors disabled:opacity-50 ${
+                  tile.primary ? "bg-[#c4552c] text-white hover:bg-[#ad4823]" : "bg-white border border-[#ebe7e0] hover:bg-[#faf8f5]"
+                }`}
+              >
+                <span
+                  className={`w-9 h-9 shrink-0 rounded-xl flex items-center justify-center ${
+                    tile.primary ? "bg-white/20" : tile.kind === "withdraw" ? "bg-red-50 text-red-600" : tile.kind === "reinvest" ? "bg-[#e7f3ea] text-[#2f7d4f]" : "bg-[#f1eee8] text-gray-700"
+                  }`}
+                >
+                  <Icon className="w-4 h-4" />
+                </span>
+                <span className="min-w-0">
+                  <span className={`block text-sm font-bold ${tile.primary ? "text-white" : "text-gray-900"}`}>{t(tile.label)}</span>
+                  <span className={`block text-[11px] leading-snug ${tile.primary ? "text-white/80" : "text-gray-500"}`}>{t(tile.sub)}</span>
+                </span>
+              </button>
+            );
+          })}
         </div>
       </div>
 
-      {/* The four simple accounts */}
-      <div className="flex items-center justify-between gap-3 flex-wrap">
-        <div className="inline-flex bg-white border border-gray-200 rounded-xl p-1 gap-1">
-          {(["month", "year", "all"] as Period[]).map((pp) => (
-            <button
-              key={pp}
-              type="button"
-              onClick={() => setPeriod(pp)}
-              className={`min-h-[36px] px-3.5 rounded-lg text-xs font-bold ${period === pp ? "bg-black text-white" : "text-gray-600 hover:bg-gray-100"}`}
-            >
-              {t(tk(`accounting.simple.period${pp === "month" ? "Month" : pp === "year" ? "Year" : "All"}`))}
-            </button>
-          ))}
-        </div>
+      {/* Period */}
+      <div className="inline-flex rounded-xl bg-[#ebe7e0] p-1 gap-1">
+        {(["month", "year", "all"] as Period[]).map((pp) => (
+          <button
+            key={pp}
+            type="button"
+            onClick={() => setPeriod(pp)}
+            className={`min-h-[32px] px-3.5 rounded-lg text-xs font-semibold ${period === pp ? "bg-white text-gray-900 shadow-sm" : "text-gray-600 hover:text-gray-900"}`}
+          >
+            {t(tk(`accounting.simple.period${pp === "month" ? "Month" : pp === "year" ? "Year" : "All"}`))}
+          </button>
+        ))}
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
-        <Panel title={t("accounting.simple.sellingTitle")}>
+      {/* Profit / Stock / Money */}
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 items-start">
+        <Panel title={t("accounting.simple.cardProfit")}>
           <Row label={t("accounting.simple.sellingSales")} value={p ? <Money v={p.gross_sales} /> : "—"} sub={p ? t("accounting.simple.sellingOrders", { count: p.order_count }) : undefined} />
           <Row label={t("accounting.simple.sellingLess")} value={p ? <Money v={-sumMoney([p.discounts, p.returns])} tone="red" /> : "—"} />
-          <Row label={t("accounting.simple.sellingNet")} value={p ? <Money v={p.net_sales} /> : "—"} strong />
-          <Row label={t("accounting.simple.sellingDues")} value={position.data ? <Money v={position.data.receivables} /> : "—"} />
+          <Row label={t("accounting.simple.sellingNet")} value={p ? <Money v={p.net_sales} /> : "—"} bold />
+          {p && toPaisa(p.operating_income) !== 0 && <Row label={t("accounting.simple.otherIncome")} value={<Money v={p.operating_income} />} />}
+          <Row label={t("accounting.simple.profitCost")} value={p ? <Money v={-p.cogs} tone="red" /> : "—"} />
+          <Row label={t("accounting.simple.profitGross")} value={p ? <Money v={p.gross_profit} tone="auto" /> : "—"} />
+          <Row label={t("accounting.simple.profitExpenses")} value={p ? <Money v={-p.total_expenses} tone="red" /> : "—"} />
+          <div className="p-3">
+            <div className="flex items-center justify-between rounded-xl bg-[#e7f3ea] px-3 py-3">
+              <span className="text-sm font-bold text-gray-900">{t("accounting.simple.profitNet")}</span>
+              <span className={`font-display text-base font-bold tabular-nums ${p && toPaisa(p.net_profit) < 0 ? "text-red-700" : "text-[#2f7d4f]"}`}>
+                {p ? formatTaka(p.net_profit) : "—"}
+              </span>
+            </div>
+          </div>
         </Panel>
 
-        <Panel title={t("accounting.simple.purchaseTitle")}>
+        <Panel title={t("accounting.simple.cardStock")}>
           <Row
             label={t("accounting.simple.purchaseTotal")}
             value={purchases.data ? <Money v={purchases.data.total_credit} /> : "—"}
             sub={purchases.data ? t("accounting.simple.purchaseCount", { count: purchases.data.total }) : undefined}
-            strong
           />
-          <p className="px-5 py-3 text-[11px] text-gray-500">{t("accounting.simple.purchaseNote")}</p>
-        </Panel>
-
-        <Panel title={t("accounting.simple.profitTitle")}>
-          <Row label={t("accounting.simple.sellingNet")} value={p ? <Money v={sumMoney([p.net_sales, p.operating_income])} /> : "—"} />
-          <Row label={t("accounting.simple.profitCost")} value={p ? <Money v={-p.cogs} tone="red" /> : "—"} />
-          <Row label={t("accounting.simple.profitGross")} value={p ? <Money v={p.gross_profit} tone="auto" /> : "—"} />
-          <Row label={t("accounting.simple.profitExpenses")} value={p ? <Money v={-p.total_expenses} tone="red" /> : "—"} />
-          <Row label={t("accounting.simple.profitNet")} value={p ? <Money v={p.net_profit} tone="auto" /> : "—"} strong />
-        </Panel>
-
-        <Panel title={t("accounting.simple.stockTitle")}>
-          <Row label={t("accounting.simple.stockValue")} value={inv ? <Money v={inv.selling_value} /> : "—"} />
-          <Row label={t("accounting.simple.stockCost")} value={inv ? <Money v={-inv.cost_value} tone="red" /> : "—"} />
           <Row
-            label={t("accounting.simple.stockProfit")}
-            value={inv ? <Money v={inv.potential_gross_profit} tone="green" /> : "—"}
-            sub={inv ? t("accounting.simple.stockItems", { qty: Number(inv.total_stock_qty).toLocaleString("en-US") }) : undefined}
-            strong
+            label={t("accounting.simple.stockInNow")}
+            value={inv ? <Money v={inv.cost_value} /> : "—"}
+            sub={inv ? t("accounting.simple.stockItemsShort", { qty: Number(inv.total_stock_qty).toLocaleString("en-US") }) : undefined}
           />
-        </Panel>
-      </div>
-
-      {/* Balances + monthly */}
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-        <Panel
-          title={t("accounting.simple.balanceTitle")}
-          right={
-            <div className="flex items-center gap-3">
-              <span className="text-base font-black">{position.data ? <Money v={position.data.available_money} tone="auto" /> : "—"}</span>
-              <button type="button" disabled={!balances.data} onClick={() => setForm("account")} className="min-h-[34px] px-3 rounded-lg border border-gray-200 text-xs font-bold text-gray-700 hover:bg-gray-50 inline-flex items-center gap-1 disabled:opacity-50">
-                <Plus className="w-3.5 h-3.5" />
-                {t("accounting.simple.addAccount").replace("+ ", "")}
-              </button>
+          <Row label={t("accounting.simple.stockSelling")} value={inv ? <Money v={inv.selling_value} /> : "—"} />
+          <div className="p-3">
+            <div className="flex items-center justify-between gap-3 rounded-xl bg-[#e7f3ea] px-3 py-3">
+              <span>
+                <span className="block text-sm font-bold text-gray-900">{t("accounting.simple.stockWaiting")}</span>
+                <span className="block text-[11px] text-gray-600">{t("accounting.simple.stockWaitingHint")}</span>
+              </span>
+              <span className="font-display text-base font-bold tabular-nums text-[#2f7d4f]">{inv ? formatTaka(inv.potential_gross_profit) : "—"}</span>
             </div>
+          </div>
+        </Panel>
+
+        <Panel
+          title={t("accounting.simple.moneyTitle")}
+          right={
+            <button type="button" disabled={!balances.data} onClick={() => setForm("account")} className="min-h-[32px] px-2.5 rounded-lg border border-[#e6e1d8] text-xs font-semibold text-gray-700 hover:bg-[#faf8f5] inline-flex items-center gap-1 disabled:opacity-50">
+              <Plus className="w-3.5 h-3.5" />
+              {t("accounting.simple.addShort")}
+            </button>
           }
         >
-          <div className="divide-y divide-gray-50">
+          <div className="px-2 py-1">
             {accounts.filter((a) => a.is_active).map((a) => {
               const Icon = ACCOUNT_ICON[a.account_type];
               return (
-                <div key={a.id} className="flex items-center gap-3 px-5 py-3.5">
-                  <span className="w-10 h-10 rounded-full bg-gray-100 flex items-center justify-center shrink-0">
-                    <Icon className="w-4.5 h-4.5 text-gray-600" />
+                <div key={a.id} className="flex items-center gap-3 px-3 py-2.5">
+                  <span className="w-9 h-9 rounded-lg bg-[#f1eee8] flex items-center justify-center shrink-0">
+                    <Icon className="w-4 h-4 text-gray-600" />
                   </span>
-                  <span className="flex-1 text-sm font-semibold text-gray-900">{a.name}</span>
-                  <span className="text-base font-bold"><Money v={a.balance} tone="auto" /></span>
+                  <span className="flex-1 min-w-0">
+                    <span className="block text-sm font-semibold text-gray-900 truncate">{a.name}</span>
+                    <span className="block text-[11px] text-gray-500">{accTypeLabel(a)}</span>
+                  </span>
+                  <span className="text-sm font-bold"><Money v={a.balance} tone="auto" /></span>
                 </div>
               );
             })}
           </div>
+          <div className="px-3 pb-2">
+            <div className="flex items-center justify-between rounded-xl bg-[#f1eee8] px-3 py-3">
+              <span className="text-sm font-bold text-gray-900">{t("accounting.simple.totalBalance")}</span>
+              <span className="font-display text-lg font-bold tabular-nums">{position.data ? formatTaka(position.data.available_money) : "—"}</span>
+            </div>
+          </div>
+          <Row label={t("accounting.simple.sellingDues")} value={position.data ? <Money v={position.data.receivables} /> : "—"} />
           {balances.data && toPaisa(balances.data.unassigned_balance) !== 0 && (
             <p className="px-5 py-3 text-[11px] text-amber-800 bg-amber-50 border-t border-amber-100">
               {t("accounting.simple.unassignedNote", { amount: formatTaka(balances.data.unassigned_balance) })}
             </p>
           )}
         </Panel>
-
-        <Panel title={t("accounting.simple.monthlyTitle")}>
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[480px] text-sm">
-              <thead>
-                <tr className="text-xs text-gray-500">
-                  <th className="text-left font-semibold px-5 py-2.5">{t("accounting.simple.month")}</th>
-                  <th className="text-right font-semibold px-3 py-2.5">{t("accounting.simple.netProfit")}</th>
-                  <th className="text-right font-semibold px-3 py-2.5">{t("accounting.simple.withdrawal")}</th>
-                  <th className="text-right font-semibold px-3 py-2.5">{t("accounting.simple.reinv")}</th>
-                  <th className="text-right font-semibold px-5 py-2.5">{t("accounting.simple.retained")}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-50">
-                {monthly.map((m) => (
-                  <tr key={m.month}>
-                    <td className="px-5 py-3 font-medium text-gray-800">{formatMonth(m.month)}</td>
-                    <td className="px-3 py-3 text-right font-semibold"><Money v={m.profit} tone="auto" /></td>
-                    <td className="px-3 py-3 text-right"><Money v={m.withdrawal} tone="red" /></td>
-                    <td className="px-3 py-3 text-right"><Money v={m.reinvest} tone="green" /></td>
-                    <td className="px-5 py-3 text-right font-semibold"><Money v={m.retained} tone={toPaisa(m.retained) < 0 ? "red" : "green"} /></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Panel>
       </div>
 
-      {/* History */}
+      {/* Profit by month */}
+      <Panel title={t("accounting.simple.profitByMonth")}>
+        <div className="overflow-x-auto px-5 pb-3">
+          <table className="w-full min-w-[620px] text-sm">
+            <thead>
+              <tr className="border-b border-[#f0ece5] text-[11px] text-gray-500">
+                <th className="text-left font-semibold py-2.5">{t("accounting.simple.month")}</th>
+                <th className="w-[26%] py-2.5" />
+                <th className="text-right font-semibold py-2.5">{t("accounting.simple.netProfit")}</th>
+                <th className="text-right font-semibold py-2.5">{t("accounting.simple.chipWithdrawn")}</th>
+                <th className="text-right font-semibold py-2.5">{t("accounting.simple.chipReinvested")}</th>
+                <th className="text-right font-semibold py-2.5">{t("accounting.simple.keptInBusiness")}</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#f4f1ec]">
+              {monthly.map((m) => {
+                const pct = Math.round((Math.abs(m.profit) / maxMonthProfit) * 100);
+                return (
+                  <tr key={m.month}>
+                    <td className="py-3 font-medium text-gray-800 whitespace-nowrap">{formatMonth(m.month)}</td>
+                    <td className="py-3 pl-4 pr-6">
+                      <div className="h-1.5 rounded-full bg-[#f1eee8] overflow-hidden">
+                        <div className={`h-full rounded-full ${m.profit < 0 ? "bg-red-400" : "bg-[#4c9a64]"}`} style={{ width: `${pct}%` }} />
+                      </div>
+                    </td>
+                    <td className="py-3 text-right font-semibold"><Money v={m.profit} tone="auto" /></td>
+                    <td className="py-3 text-right"><Money v={m.withdrawal} tone="red" /></td>
+                    <td className="py-3 text-right"><Money v={m.reinvest} tone="green" /></td>
+                    <td className="py-3 text-right font-semibold"><Money v={m.retained} tone={toPaisa(m.retained) < 0 ? "red" : "green"} /></td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </Panel>
+
+      {/* Transactions */}
       <Panel
-        title={t("accounting.simple.historyTitle")}
+        title={t("accounting.simple.transactionsTitle")}
         right={
-          <select className="min-h-[38px] px-3 rounded-xl border border-gray-200 bg-white text-sm font-semibold text-gray-800" value={historyType} onChange={(e) => setHistoryType(e.target.value as Kind | "all")} aria-label={t("accounting.simple.allTypes")}>
+          <select className="min-h-[34px] px-2.5 rounded-lg border border-[#e6e1d8] bg-white text-xs font-semibold text-gray-800" value={historyType} onChange={(e) => setHistoryType(e.target.value as Kind | "all")} aria-label={t("accounting.simple.allTypes")}>
             <option value="all">{t("accounting.simple.allTypes")}</option>
             <option value="invest">{t("accounting.simple.typeInvest")}</option>
             <option value="expense">{t("accounting.simple.typeExpense")}</option>
@@ -1141,27 +1200,22 @@ export default function SimpleAccountsPage() {
         {shownHistory.length === 0 ? (
           <p className="px-5 py-8 text-center text-sm text-gray-500">{t("accounting.simple.empty")}</p>
         ) : (
-          <div className="divide-y divide-gray-50">
+          <div className="divide-y divide-[#f4f1ec] px-2">
             {shownHistory.map((h) => {
-              const sign = h.kind === "invest" || h.kind === "reinvest" ? 1 : -1;
-              const badge = {
-                invest: "bg-gray-900 text-white",
-                reinvest: "bg-emerald-50 text-emerald-800",
-                withdraw: "bg-red-50 text-red-700",
-                expense: "bg-amber-50 text-amber-800",
-              }[h.kind];
+              const st = KIND_STYLE[h.kind];
+              const Icon = st.icon;
+              const { title, meta } = describe(h);
               return (
-                <div key={`${h.kind}-${h.id}`} className="flex items-center gap-3 px-5 py-3">
-                  <span className={`shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-bold ${badge}`}>{kindLabel(h.kind)}</span>
+                <div key={`${h.kind}-${h.id}`} className="flex items-center gap-3 px-3 py-3">
+                  <span className={`w-9 h-9 shrink-0 rounded-lg flex items-center justify-center ${st.box}`}>
+                    <Icon className="w-4 h-4" />
+                  </span>
                   <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium text-gray-900 truncate">{h.text || "—"}</p>
-                    <p className="text-[11px] text-gray-500">
-                      {formatDate(h.date)}
-                      {h.accountId ? ` · ${accName(h.accountId)}` : ""}
-                    </p>
+                    <p className="text-sm font-semibold text-gray-900 truncate">{title}</p>
+                    <p className="text-[11px] text-gray-500 truncate">{meta.filter((x) => x && x !== "—").join(" · ")}</p>
                   </div>
-                  <span className={`text-sm font-bold ${sign > 0 ? "text-gray-900" : "text-red-700"}`}>
-                    {sign > 0 ? "+" : "−"}
+                  <span className={`text-sm font-bold tabular-nums whitespace-nowrap ${st.amount}`}>
+                    {st.sign}
                     {formatTaka(h.amount)}
                   </span>
                   <button
@@ -1170,7 +1224,7 @@ export default function SimpleAccountsPage() {
                     onClick={() => setEditingRow(h)}
                     aria-label={t("accounting.simple.edit")}
                     title={t("accounting.simple.edit")}
-                    className="w-9 h-9 rounded-lg flex items-center justify-center text-gray-400 hover:text-gray-900 hover:bg-gray-100 disabled:opacity-40"
+                    className="w-8 h-8 rounded-lg flex items-center justify-center text-gray-500 hover:text-gray-900 hover:bg-[#f6f4f0] disabled:opacity-40"
                   >
                     <Pencil className="w-4 h-4" />
                   </button>
@@ -1178,7 +1232,8 @@ export default function SimpleAccountsPage() {
                     type="button"
                     onClick={() => setRemoving(h)}
                     aria-label={t("accounting.simple.remove")}
-                    className="w-9 h-9 rounded-lg flex items-center justify-center text-gray-400 hover:text-red-600 hover:bg-red-50"
+                    title={t("accounting.simple.remove")}
+                    className="w-8 h-8 rounded-lg flex items-center justify-center text-red-500 hover:text-red-700 hover:bg-red-50"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
@@ -1187,14 +1242,13 @@ export default function SimpleAccountsPage() {
             })}
           </div>
         )}
+        <div className="flex justify-center border-t border-[#f0ece5] py-3">
+          <Link href="/dashboard/accounting/overview" className="inline-flex items-center gap-1.5 text-xs font-semibold text-gray-700 hover:text-gray-900">
+            <FileText className="w-3.5 h-3.5" />
+            {t("accounting.simple.details")}
+          </Link>
+        </div>
       </Panel>
-
-      <div className="flex justify-center pb-4">
-        <Link href="/dashboard/accounting/overview" className="inline-flex items-center gap-1.5 text-xs font-semibold text-gray-500 hover:text-gray-900">
-          <FileText className="w-3.5 h-3.5" />
-          {t("accounting.simple.details")}
-        </Link>
-      </div>
 
       {form && form !== "account" && balances.data && categories.data && (
         <EntryForm
@@ -1269,6 +1323,7 @@ export default function SimpleAccountsPage() {
           {flash}
         </div>
       )}
+    </div>
     </div>
   );
 }
