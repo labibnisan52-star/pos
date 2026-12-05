@@ -32,6 +32,7 @@ import {
   Loader2,
   UserPlus,
   Layers,
+  ScanLine,
 } from "lucide-react";
 import { createClient } from "@/utils/supabase/client";
 import { getVisualSearchDB } from "@/lib/visual-search/db";
@@ -49,6 +50,7 @@ import {
   DiscountType,
   formatBDT,
   parseNumericInput,
+  roundMoney,
   validateDiscountInput,
   validateSaleInput,
 } from "@/lib/calculations";
@@ -196,6 +198,10 @@ interface SaleCartPanelProps {
   showErrors: boolean;
   isMobileSheet?: boolean;
   onCloseMobileSheet?: () => void;
+  discountScope: "all" | "selected";
+  setDiscountScope: (scope: "all" | "selected") => void;
+  discountKeys: string[];
+  onToggleDiscountKey: (cartKey: string) => void;
 }
 
 function SaleCartPanel({
@@ -228,6 +234,10 @@ function SaleCartPanel({
   showErrors,
   isMobileSheet = false,
   onCloseMobileSheet,
+  discountScope,
+  setDiscountScope,
+  discountKeys,
+  onToggleDiscountKey,
 }: SaleCartPanelProps) {
   const [showCustomerDropdown, setShowCustomerDropdown] = useState(false);
   const [highlightedCartKey, setHighlightedCartKey] = useState<string | null>(
@@ -239,6 +249,7 @@ function SaleCartPanel({
   const keyboardHeight = useKeyboardInset();
   const isCompactBar = isMobileSheet && (keyboardHeight > 100 || isAmountFocused);
   const { t } = useTranslation();
+  const { t: tt } = useTranslation("en");
 
   // Briefly highlight & scroll newly added/scanned item into view
   useEffect(() => {
@@ -301,35 +312,43 @@ function SaleCartPanel({
       ? Math.ceil((totals.grandTotal + 1) / 500) * 500
       : 500;
 
+  const initials = (name: string) =>
+    name
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((w) => w.charAt(0).toUpperCase())
+      .join("") || "?";
+  const choosing = discountScope === "selected" && cart.length > 0;
+  const chosenCount = cart.filter((it) => discountKeys.includes(it.cartKey)).length;
+
   return (
     <div className="relative flex flex-col h-full w-full bg-white overflow-hidden">
       {/* Header */}
-      <div className="px-4 py-3 border-b border-gray-100 flex items-center justify-between shrink-0 bg-white z-10">
-        <h2 className="text-lg font-extrabold text-gray-900 leading-tight">
-          Current Sale
-        </h2>
+      <div className="px-5 py-4 border-b border-[#f0ece5] flex items-center justify-between shrink-0 bg-white z-10">
+        <h2 className="font-display text-xl font-bold text-gray-900 leading-tight">{tt("pos.currentSale")}</h2>
 
         <div className="flex items-center gap-1.5">
-          <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-[#f3f0ea] text-gray-700">
-            {totals.itemCount} {totals.itemCount === 1 ? "item" : "items"}
+          <span className="px-3 py-1 rounded-full text-xs font-semibold bg-[#f1eee8] text-gray-800">
+            {tt(totals.itemCount === 1 ? "pos.oneItem" : "pos.items", { count: totals.itemCount })}
           </span>
           {cart.length > 0 && (
             <button
               type="button"
               onClick={onClearCart}
-              aria-label="Clear cart"
-              title="Clear cart"
-              className="w-8 h-8 rounded-lg flex items-center justify-center text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors"
+              aria-label={tt("pos.clearCart")}
+              title={tt("pos.clearCart")}
+              className="w-9 h-9 rounded-lg flex items-center justify-center text-gray-500 hover:text-red-600 hover:bg-red-50 transition-colors"
             >
-              <Trash2 className="w-3.5 h-3.5" />
+              <Trash2 className="w-4 h-4" />
             </button>
           )}
           {isMobileSheet && onCloseMobileSheet && (
             <button
               type="button"
               onClick={onCloseMobileSheet}
-              aria-label="Close cart"
-              className="w-9 h-9 rounded-xl flex items-center justify-center text-gray-500 hover:bg-gray-100 hover:text-gray-900 transition-colors"
+              aria-label={tt("pos.closeCart")}
+              className="w-9 h-9 rounded-xl flex items-center justify-center text-gray-700 hover:bg-gray-100 hover:text-gray-900 transition-colors"
             >
               <X className="w-5 h-5" />
             </button>
@@ -337,173 +356,177 @@ function SaleCartPanel({
         </div>
       </div>
 
-      {/* Scrollable Cart Items + Customer Body */}
+      {/* Items + customer */}
       <div
-        className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-2 space-y-3 bg-white"
-        style={{
-          paddingBottom: isMobileSheet ? keyboardHeight + 12 : 12,
-        }}
+        className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 py-2 space-y-3 bg-white"
+        style={{ paddingBottom: isMobileSheet ? keyboardHeight + 12 : 12 }}
       >
         {cart.length === 0 ? (
-          <div className="py-8 px-4 flex flex-col items-center justify-center text-center">
-            <div className="w-12 h-12 rounded-full bg-[#f3f0ea] flex items-center justify-center mb-2.5">
+          <div className="py-8 px-2 flex flex-col items-center justify-center text-center">
+            <div className="w-12 h-12 rounded-full bg-[#f1eee8] flex items-center justify-center mb-2.5">
               <ShoppingBag className="w-5 h-5 text-gray-600" />
             </div>
-            <h3 className="text-sm font-bold text-gray-900 mb-1">
-              Cart is empty
-            </h3>
-            <p className="text-xs text-gray-500 max-w-[220px] mb-4">
-              Tap a product from the catalog or scan a barcode to start a sale.
-            </p>
+            <h3 className="text-sm font-bold text-gray-900 mb-1">{tt("pos.emptyTitle")}</h3>
+            <p className="text-xs text-gray-500 max-w-[220px] mb-4">{tt("pos.emptyBody")}</p>
             <button
               type="button"
               onClick={onOpenScanner}
-              className="w-full py-3 px-4 border border-dashed border-gray-300 rounded-2xl text-xs font-semibold text-gray-600 hover:bg-gray-50 transition-colors flex items-center justify-center gap-2"
+              className="w-full py-3.5 px-4 border border-dashed border-[#d9d3c9] rounded-2xl text-[13px] font-medium text-gray-600 hover:bg-[#faf8f5] transition-colors flex items-center justify-center gap-2"
             >
-              <QrCode className="w-4 h-4" />
-              <span>Tap a product or scan to add more</span>
+              <ScanLine className="w-4 h-4" />
+              <span>{tt("pos.addMore")}</span>
             </button>
           </div>
         ) : (
-          <div className="divide-y divide-gray-100">
-            {cart.map((item) => {
-              const availableBase = productStockMap.get(item.id) ?? 0;
-              const usedBase = usedBaseStockMap.get(item.id) ?? 0;
-              const overStock = usedBase > availableBase;
-              const lineTotal = calculateLineTotal(item.unitPrice, item.quantity);
-              const isHighlighted = highlightedCartKey === item.cartKey;
+          <div>
+            {choosing && (
+              <p className="mt-2 rounded-xl bg-[#fbeae2] px-3 py-2 text-[12px] font-medium text-[#9a3f1e]">
+                {tt("pos.pickHint")}
+              </p>
+            )}
+            <div className="divide-y divide-[#f0ece5]">
+              {cart.map((item) => {
+                const availableBase = productStockMap.get(item.id) ?? 0;
+                const usedBase = usedBaseStockMap.get(item.id) ?? 0;
+                const overStock = usedBase > availableBase;
+                const lineTotal = calculateLineTotal(item.unitPrice, item.quantity);
+                const isHighlighted = highlightedCartKey === item.cartKey;
+                const chosen = discountKeys.includes(item.cartKey);
 
-              return (
-                <div
-                  key={item.cartKey}
-                  ref={(el) => {
-                    itemRefs.current[item.cartKey] = el;
-                  }}
-                  className={`py-3 transition-colors duration-300 ${
-                    overStock
-                      ? "bg-red-50/40 -mx-2 px-2 rounded-xl"
-                      : isHighlighted
-                      ? "bg-emerald-50/50 -mx-2 px-2 rounded-xl"
-                      : ""
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
+                return (
+                  <div
+                    key={item.cartKey}
+                    ref={(el) => {
+                      itemRefs.current[item.cartKey] = el;
+                    }}
+                    className={`py-4 transition-colors duration-300 ${
+                      overStock
+                        ? "bg-red-50/40 -mx-2 px-2 rounded-xl"
+                        : choosing && chosen
+                        ? "bg-[#fbeae2]/60 -mx-2 px-2 rounded-xl"
+                        : isHighlighted
+                        ? "bg-emerald-50/50 -mx-2 px-2 rounded-xl"
+                        : ""
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-3">
                       <div
-                        className={`w-11 h-11 rounded-xl shrink-0 ${
-                          item.image_color || "bg-[#f3f0ea]"
-                        } overflow-hidden flex items-center justify-center`}
+                        className={`flex items-center gap-3 min-w-0 ${choosing ? "cursor-pointer" : ""}`}
+                        onClick={choosing ? () => onToggleDiscountKey(item.cartKey) : undefined}
+                        role={choosing ? "checkbox" : undefined}
+                        aria-checked={choosing ? chosen : undefined}
+                        tabIndex={choosing ? 0 : undefined}
+                        onKeyDown={
+                          choosing
+                            ? (e) => {
+                                if (e.key === " " || e.key === "Enter") {
+                                  e.preventDefault();
+                                  onToggleDiscountKey(item.cartKey);
+                                }
+                              }
+                            : undefined
+                        }
                       >
-                        {item.image_url ? (
-                          <img
-                            src={item.image_url}
-                            alt={item.name}
-                            className="w-full h-full object-cover"
-                          />
-                        ) : (
-                          <Package className="w-5 h-5 text-gray-400" />
-                        )}
-                      </div>
-                      <div className="min-w-0">
-                        <h4 className="text-sm font-bold text-gray-900 leading-snug truncate">
-                          {item.name}
-                        </h4>
-                        <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
-                          {item.variant_label && (
-                            <span className="px-1.5 py-0.5 text-[10px] font-bold bg-[#f3f0ea] text-gray-800 rounded-md">
-                              {item.variant_label}
-                            </span>
-                          )}
-                          <span className="text-xs text-gray-500 font-medium">
-                            ৳{formatBDT(item.unitPrice)} each
+                        {choosing && (
+                          <span
+                            className={`w-5 h-5 shrink-0 rounded-md border flex items-center justify-center ${
+                              chosen ? "bg-[#a8502f] border-[#a8502f] text-white" : "bg-white border-[#d9d3c9]"
+                            }`}
+                          >
+                            {chosen && <Check className="w-3.5 h-3.5 stroke-[3]" />}
                           </span>
-                        </div>
-                        {overStock && (
-                          <p className="text-[10px] font-semibold text-red-600 mt-0.5">
-                            Stock: {availableBase}
-                          </p>
                         )}
+                        <div className="w-12 h-12 rounded-xl shrink-0 overflow-hidden flex items-center justify-center bg-gray-900">
+                          {item.image_url ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img src={item.image_url} alt={item.name} className="w-full h-full object-cover" />
+                          ) : (
+                            <span className="text-sm font-bold text-white">{initials(item.name)}</span>
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          <h4 className="text-[15px] font-semibold text-gray-900 leading-snug truncate">{item.name}</h4>
+                          <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                            {item.variant_label && (
+                              <span className="px-1.5 py-0.5 text-[10px] font-semibold bg-[#f1eee8] text-gray-800 rounded-md">
+                                {item.variant_label}
+                              </span>
+                            )}
+                            <span className="text-[13px] text-gray-500">{tt("pos.each", { price: formatBDT(item.unitPrice) })}</span>
+                          </div>
+                          {overStock && (
+                            <p className="text-[11px] font-semibold text-red-600 mt-0.5">
+                              {tt("pos.stockLeft", { stock: availableBase })}
+                            </p>
+                          )}
+                        </div>
                       </div>
-                    </div>
 
-                    <div className="flex flex-col items-end gap-1.5 shrink-0">
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-sm font-extrabold text-gray-900">
-                          ৳{formatBDT(lineTotal)}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => onRemoveItem(item.cartKey)}
-                          aria-label={`Remove ${item.name}`}
-                          className="w-5 h-5 rounded-md flex items-center justify-center text-gray-300 hover:text-red-600 hover:bg-red-50 transition-colors"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-
-                      <div className="flex items-center bg-[#f3f0ea] rounded-xl p-0.5">
-                        <button
-                          type="button"
-                          onClick={() => onUpdateQuantityDelta(item.cartKey, -1)}
-                          aria-label="Decrease quantity"
-                          className="w-7 h-7 rounded-lg flex items-center justify-center text-gray-800 hover:bg-white transition-colors font-bold"
-                        >
-                          <Minus className="w-3.5 h-3.5" />
-                        </button>
-                        <input
-                          type="text"
-                          inputMode="numeric"
-                          aria-label={`Quantity for ${item.name}`}
-                          value={item.quantity === 0 ? "" : String(item.quantity)}
-                          onChange={(e) =>
-                            onSetQuantityDirect(item.cartKey, e.target.value)
-                          }
-                          className="w-8 h-7 text-center text-xs font-bold text-gray-900 bg-transparent focus:bg-white rounded-md focus:outline-none"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => onUpdateQuantityDelta(item.cartKey, 1)}
-                          aria-label="Increase quantity"
-                          className="w-7 h-7 rounded-lg flex items-center justify-center text-gray-800 hover:bg-white transition-colors font-bold"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                        </button>
+                      <div className="flex flex-col items-end gap-2 shrink-0">
+                        <span className="text-base font-bold tabular-nums text-gray-900">৳{formatBDT(lineTotal)}</span>
+                        <div className="flex items-center bg-[#f1eee8] rounded-xl p-1">
+                          <button
+                            type="button"
+                            onClick={() => onUpdateQuantityDelta(item.cartKey, -1)}
+                            aria-label={item.quantity <= 1 ? tt("pos.remove") : tt("pos.decrease")}
+                            className="w-9 h-9 rounded-lg flex items-center justify-center text-gray-800 hover:bg-white transition-colors"
+                          >
+                            <Minus className="w-4 h-4" />
+                          </button>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            aria-label={tt("pos.quantityFor", { name: item.name })}
+                            value={item.quantity === 0 ? "" : String(item.quantity)}
+                            onChange={(e) => onSetQuantityDirect(item.cartKey, e.target.value)}
+                            className="w-9 h-9 text-center text-[15px] font-bold text-gray-900 bg-transparent focus:bg-white rounded-md focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => onUpdateQuantityDelta(item.cartKey, 1)}
+                            aria-label={tt("pos.increase")}
+                            className="w-9 h-9 rounded-lg flex items-center justify-center text-gray-800 hover:bg-white transition-colors"
+                          >
+                            <Plus className="w-4 h-4" />
+                          </button>
+                        </div>
                       </div>
                     </div>
                   </div>
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
 
-            <div className="pt-3">
+            <div className="pt-4">
               <button
                 type="button"
                 onClick={onOpenScanner}
-                className="w-full py-3 px-4 border border-dashed border-gray-300 rounded-2xl text-xs sm:text-sm font-medium text-gray-600 hover:bg-gray-50 transition-colors text-center"
+                className="w-full py-4 px-4 border border-dashed border-[#d9d3c9] rounded-2xl text-[14px] text-gray-600 hover:bg-[#faf8f5] transition-colors flex items-center justify-center gap-2"
               >
-                Tap a product or scan to add more
+                <ScanLine className="w-4 h-4" />
+                <span>{tt("pos.addMore")}</span>
               </button>
             </div>
           </div>
         )}
 
-        {/* Customer Section (Shown prominently when Due > 0, or compactly below) */}
+        {/* Customer (required when there is a due) */}
         {(totals.dueAmount > 0 && cart.length > 0) || customerName || customerMobile ? (
           <div
             className={`p-3 rounded-2xl border space-y-2 ${
               totals.dueAmount > 0 && cart.length > 0 && !customerName.trim()
                 ? "border-amber-400 bg-amber-50/40"
-                : "border-gray-200 bg-gray-50/60"
+                : "border-[#ebe7e0] bg-[#faf8f5]"
             }`}
           >
-            <span className="block text-[11px] font-bold text-gray-700 flex items-center gap-1.5">
+            <span className="text-[11px] font-semibold text-gray-700 flex items-center gap-1.5">
               <UserPlus className="w-3.5 h-3.5 text-gray-500" />
               <span>
-                Customer{" "}
+                {tt("pos.customer")}{" "}
                 {totals.dueAmount > 0 && cart.length > 0 ? (
-                  <span className="text-red-600">(Required for Due)</span>
+                  <span className="text-red-600">{tt("pos.requiredForDue")}</span>
                 ) : (
-                  <span className="text-gray-400 font-normal">(Optional)</span>
+                  <span className="text-gray-400 font-normal">{tt("pos.optional")}</span>
                 )}
               </span>
             </span>
@@ -514,15 +537,13 @@ function SaleCartPanel({
                   type="text"
                   value={customerName}
                   onFocus={() => setShowCustomerDropdown(true)}
-                  onBlur={() =>
-                    setTimeout(() => setShowCustomerDropdown(false), 180)
-                  }
+                  onBlur={() => setTimeout(() => setShowCustomerDropdown(false), 180)}
                   onChange={(e) => setCustomerName(e.target.value)}
-                  placeholder="Customer name"
-                  className="w-full h-9 px-3 bg-white border border-gray-200 rounded-xl text-xs text-gray-900 placeholder:text-gray-400 focus:outline-none focus:border-gray-900"
+                  placeholder={tt("pos.customerName")}
+                  className="w-full h-10 px-3 bg-white border border-[#e6e1d8] rounded-xl text-[13px] text-gray-900 placeholder:text-gray-400 focus:outline-none focus:border-[#a8502f]"
                 />
                 {showCustomerDropdown && matchingCustomers.length > 0 && (
-                  <div className="absolute left-0 right-0 top-full mt-1 z-30 bg-white border border-gray-200 rounded-xl shadow-lg max-h-40 overflow-y-auto">
+                  <div className="absolute left-0 right-0 top-full mt-1 z-30 bg-white border border-[#e6e1d8] rounded-xl shadow-lg max-h-40 overflow-y-auto">
                     {matchingCustomers.map((c, idx) => (
                       <button
                         key={`${c.name}-${idx}`}
@@ -533,16 +554,10 @@ function SaleCartPanel({
                           if (c.mobile) setCustomerMobile(c.mobile);
                           setShowCustomerDropdown(false);
                         }}
-                        className="w-full min-h-[40px] px-3 py-2 text-left hover:bg-gray-50 flex items-center justify-between border-b border-gray-100 last:border-b-0"
+                        className="w-full min-h-[40px] px-3 py-2 text-left hover:bg-[#faf8f5] flex items-center justify-between border-b border-[#f0ece5] last:border-b-0"
                       >
-                        <span className="text-xs font-bold text-gray-900 truncate">
-                          {c.name}
-                        </span>
-                        {c.mobile && (
-                          <span className="text-[11px] text-gray-500 ml-2 shrink-0">
-                            {c.mobile}
-                          </span>
-                        )}
+                        <span className="text-xs font-semibold text-gray-900 truncate">{c.name}</span>
+                        {c.mobile && <span className="text-[11px] text-gray-500 ml-2 shrink-0">{c.mobile}</span>}
                       </button>
                     ))}
                   </div>
@@ -554,21 +569,17 @@ function SaleCartPanel({
                 inputMode="tel"
                 value={customerMobile}
                 onChange={(e) => setCustomerMobile(e.target.value)}
-                placeholder="Mobile number"
-                className="w-full h-9 px-3 bg-white border border-gray-200 rounded-xl text-xs text-gray-900 placeholder:text-gray-400 focus:outline-none focus:border-gray-900"
+                placeholder={tt("pos.mobileNumber")}
+                className="w-full h-10 px-3 bg-white border border-[#e6e1d8] rounded-xl text-[13px] text-gray-900 placeholder:text-gray-400 focus:outline-none focus:border-[#a8502f]"
               />
             </div>
           </div>
         ) : null}
 
-        {/* Inline Validation Errors */}
         {showErrors && validationErrors.length > 0 && (
           <div className="p-3 rounded-2xl bg-red-50 border border-red-200 space-y-1">
             {validationErrors.map((err, i) => (
-              <div
-                key={i}
-                className="flex items-start gap-2 text-xs font-semibold text-red-700"
-              >
+              <div key={i} className="flex items-start gap-2 text-xs font-semibold text-red-700">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>{err}</span>
               </div>
@@ -577,150 +588,139 @@ function SaleCartPanel({
         )}
       </div>
 
-      {/* Warm Peach Bottom Checkout Section */}
+      {/* Checkout */}
       <div
         ref={floatingBarRef}
-        className="shrink-0 bg-[#fcebe1] border-t border-[#f3d8c9] px-4 pt-3 space-y-2.5"
+        className="shrink-0 bg-[#f3e9e1] border-t border-[#eadbcf] rounded-t-3xl px-5 pt-4 space-y-3"
         style={{
-          paddingBottom:
-            isMobileSheet && keyboardHeight > 0
-              ? "10px"
-              : "max(14px, env(safe-area-inset-bottom))",
-          fontFamily:
-            "var(--font-noto-bengali), var(--font-geist-sans), sans-serif",
+          paddingBottom: isMobileSheet && keyboardHeight > 0 ? "10px" : "max(16px, env(safe-area-inset-bottom))",
+          fontFamily: "var(--font-noto-bengali), var(--font-geist-sans), sans-serif",
         }}
       >
-        {/* Payment Method Segmented Pill */}
-        <div className="bg-[#f4d7c7]/75 p-1 rounded-xl grid grid-cols-3 gap-1">
-          {(
-            [
-              { id: "Cash", icon: Banknote },
-              { id: "Card", icon: CreditCard },
-              { id: "Mobile", icon: Smartphone },
-            ] as const
-          ).map(({ id, icon: Icon }) => {
-            const active = paymentMethod === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                onClick={() => {
-                  setPaymentMethod(id);
-                  if (id !== "Cash") {
-                    setAmountReceivedInput(
-                      totals.grandTotal > 0 ? totals.grandTotal.toFixed(2) : "0"
-                    );
-                  }
-                }}
-                className={`h-9 px-2 rounded-lg flex items-center justify-center gap-1.5 text-xs font-bold transition-all ${
-                  active
-                    ? "bg-white text-gray-900 shadow-2xs"
-                    : "text-[#6b4d3e] hover:text-gray-900"
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5" />
-                <span>{id}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Subtotal + Discount */}
         {!isCompactBar && (
-          <div className="space-y-1.5 pt-0.5">
-            <div className="flex items-center justify-between text-xs text-[#6b4d3e]">
-              <span>{t("checkout.subtotal")}</span>
-              <span className="font-bold text-gray-800">
-                ৳{formatBDT(totals.subtotal).replace(/\.00$/, "")}
-              </span>
-            </div>
-
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs text-[#6b4d3e] shrink-0">
-                {t("checkout.discountLabel")}
-              </span>
-              <div className="flex items-center gap-1.5">
+          <div className="bg-[#e7d8cb] p-1 rounded-2xl grid grid-cols-3 gap-1">
+            {(["Cash", "Card", "Mobile"] as const).map((id) => {
+              const active = paymentMethod === id;
+              return (
                 <button
+                  key={id}
                   type="button"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => setDiscountType("fixed")}
-                  aria-label={t("checkout.discountBdt")}
-                  className={`w-7 h-7 rounded-lg text-xs font-bold transition-colors ${
-                    discountType === "fixed"
-                      ? "bg-[#d9480f] text-white"
-                      : "bg-white border border-[#ead4c6] text-gray-700"
-                  }`}
-                >
-                  ৳
-                </button>
-                <button
-                  type="button"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => setDiscountType("percentage")}
-                  aria-label={t("checkout.discountPercent")}
-                  className={`w-7 h-7 rounded-lg text-xs font-bold transition-colors ${
-                    discountType === "percentage"
-                      ? "bg-[#d9480f] text-white"
-                      : "bg-white border border-[#ead4c6] text-gray-700"
-                  }`}
-                >
-                  %
-                </button>
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  enterKeyHint="done"
-                  value={discountInput}
-                  onFocus={() => {
-                    setIsAmountFocused(true);
-                    setTimeout(() => {
-                      floatingBarRef.current?.scrollIntoView({
-                        block: "nearest",
-                      });
-                    }, 150);
-                  }}
-                  onBlur={() => setIsAmountFocused(false)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      e.currentTarget.blur();
+                  onClick={() => {
+                    setPaymentMethod(id);
+                    if (id !== "Cash") {
+                      setAmountReceivedInput(totals.grandTotal > 0 ? totals.grandTotal.toFixed(2) : "0");
                     }
                   }}
-                  onChange={(e) => setDiscountInput(e.target.value)}
-                  placeholder="0"
-                  aria-label={t("checkout.discountLabel")}
-                  className={`w-16 h-7 px-2 bg-white border rounded-lg text-xs font-bold text-gray-900 text-right focus:outline-none ${
-                    !discountValidation.valid
-                      ? "border-red-400"
-                      : "border-[#ead4c6] focus:border-gray-900"
+                  className={`h-11 px-2 rounded-xl text-[15px] font-semibold transition-all ${
+                    active ? "bg-white text-gray-900 shadow-sm" : "text-[#5f4a3e] hover:text-gray-900"
                   }`}
-                />
-              </div>
-            </div>
+                >
+                  {tt(id === "Cash" ? "pos.payCash" : id === "Card" ? "pos.payCard" : "pos.payMobile")}
+                </button>
+              );
+            })}
           </div>
         )}
 
-        {(isPercentClamped || isFixedClamped || !discountValidation.valid) && (
-          <p className="text-[10px] font-semibold text-amber-800 leading-tight">
-            {!discountValidation.valid
-              ? discountValidation.error
-              : isPercentClamped
-              ? "Max 100%"
-              : `Capped at ৳${formatBDT(totals.subtotal)}`}
-          </p>
+        {!isCompactBar && (
+          <div className="flex items-center justify-between text-[14px] text-gray-800">
+            <span>{t("checkout.subtotal")}</span>
+            <span className="font-bold tabular-nums text-gray-900">৳{formatBDT(totals.subtotal).replace(/\.00$/, "")}</span>
+          </div>
         )}
 
-        {/* Grand Total */}
-        <div className="pt-2 border-t border-[#ebd3c5] flex items-center justify-between">
-          <span className="text-sm font-extrabold text-gray-900">
-            {t("checkout.grandTotal")}
-          </span>
-          <span className="text-2xl font-black text-gray-900 tracking-tight">
+        <div className="space-y-2">
+          <span className="block text-[14px] font-semibold text-gray-800">{tt("pos.discount")}</span>
+          <div
+            className={`flex items-center rounded-2xl border bg-white p-1.5 ${
+              !discountValidation.valid ? "border-red-400" : "border-[#e4d4c6] focus-within:border-[#a8502f]"
+            }`}
+          >
+            <input
+              type="text"
+              inputMode="decimal"
+              enterKeyHint="done"
+              value={discountInput}
+              onFocus={() => {
+                setIsAmountFocused(true);
+                setTimeout(() => {
+                  floatingBarRef.current?.scrollIntoView({ block: "nearest" });
+                }, 150);
+              }}
+              onBlur={() => setIsAmountFocused(false)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  e.currentTarget.blur();
+                }
+              }}
+              onChange={(e) => setDiscountInput(e.target.value)}
+              placeholder="0"
+              aria-label={tt("pos.discount")}
+              className="min-w-0 flex-1 h-11 px-3 bg-transparent text-2xl font-bold tabular-nums text-gray-900 placeholder:text-gray-400 focus:outline-none"
+            />
+            <div className="flex shrink-0 rounded-xl bg-[#f1eee8] p-0.5">
+              {(["fixed", "percentage"] as const).map((type) => (
+                <button
+                  key={type}
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => setDiscountType(type)}
+                  aria-label={t(type === "fixed" ? "checkout.discountBdt" : "checkout.discountPercent")}
+                  className={`w-14 h-10 rounded-lg text-base font-bold transition-colors ${
+                    discountType === type ? "bg-[#a8502f] text-white" : "text-gray-800"
+                  }`}
+                >
+                  {type === "fixed" ? "৳" : "%"}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {!isCompactBar && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[13px] text-gray-600">{tt("pos.appliesTo")}</span>
+              {(["all", "selected"] as const).map((scope) => (
+                <button
+                  key={scope}
+                  type="button"
+                  onClick={() => setDiscountScope(scope)}
+                  className={`min-h-[40px] px-4 rounded-full text-[14px] font-semibold transition-colors ${
+                    discountScope === scope ? "bg-gray-900 text-white" : "border border-[#dccbbd] bg-transparent text-gray-800 hover:bg-white/60"
+                  }`}
+                >
+                  {tt(scope === "all" ? "pos.allItems" : "pos.selectedItems")}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {discountScope === "selected" && cart.length > 0 && (
+            <p className="text-[12px] font-medium text-[#7a3a22]">
+              {chosenCount === 0
+                ? tt("pos.noneChosen")
+                : tt("pos.chosenSummary", { count: chosenCount, amount: formatBDT(totals.discountAmount) })}
+            </p>
+          )}
+
+          {(isPercentClamped || isFixedClamped || !discountValidation.valid) && (
+            <p className="text-[11px] font-semibold text-amber-800 leading-tight">
+              {!discountValidation.valid
+                ? discountValidation.error
+                : isPercentClamped
+                ? tt("pos.max100")
+                : tt("pos.cappedAt", { amount: formatBDT(totals.subtotal) })}
+            </p>
+          )}
+        </div>
+
+        <div className="pt-3 border-t border-[#e4d4c6] flex items-center justify-between">
+          <span className="text-[17px] font-bold text-gray-900">{t("checkout.grandTotal")}</span>
+          <span className="font-display text-[32px] font-bold leading-none tabular-nums text-gray-900">
             ৳{formatBDT(totals.grandTotal).replace(/\.00$/, "")}
           </span>
         </div>
 
-        {/* Change or Due Pill (only when non-zero) */}
         {totals.dueAmount > 0 ? (
           <div className="px-3.5 py-2 rounded-xl bg-amber-100/90 text-amber-900 flex items-center justify-between text-xs font-bold">
             <span>{t("checkout.dueAmount")}</span>
@@ -733,21 +733,20 @@ function SaleCartPanel({
           </div>
         ) : null}
 
-        {/* Complete Sale CTA */}
         <button
           type="button"
           onClick={onCompleteSale}
           disabled={cart.length === 0 || isSubmitting}
-          className="w-full min-h-[46px] py-3 px-4 bg-[#d9480f] hover:bg-[#c23d0b] active:scale-[0.99] text-white font-bold text-sm rounded-2xl flex items-center justify-center gap-2 transition-all disabled:opacity-50 disabled:cursor-not-allowed shadow-sm"
+          className="w-full min-h-[56px] py-3 px-4 bg-[#a8502f] hover:bg-[#934526] active:scale-[0.99] text-white font-bold text-[17px] rounded-2xl flex items-center justify-center gap-2.5 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
         >
           {isSubmitting ? (
             <>
-              <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+              <Loader2 className="w-5 h-5 animate-spin shrink-0" />
               <span>{t("checkout.savingSale")}</span>
             </>
           ) : (
             <>
-              <Check className="w-4 h-4 stroke-[2.5] shrink-0" />
+              <Check className="w-5 h-5 stroke-[2.5] shrink-0" />
               <span>{t("checkout.completeSale")}</span>
             </>
           )}
@@ -811,6 +810,11 @@ export default function POSPage() {
   const [cart, setCart] = useState<CartItem[]>([]);
   const [discountType, setDiscountType] = useState<DiscountType>("fixed");
   const [discountInput, setDiscountInput] = useState<string>("");
+  const [discountScope, setDiscountScope] = useState<"all" | "selected">("all");
+  const [discountKeys, setDiscountKeys] = useState<string[]>([]);
+  const toggleDiscountKey = useCallback((cartKey: string) => {
+    setDiscountKeys((prev) => (prev.includes(cartKey) ? prev.filter((k) => k !== cartKey) : [...prev, cartKey]));
+  }, []);
   const [amountReceivedInput, setAmountReceivedInput] = useState<string>("");
   const [paymentMethod, setPaymentMethod] = useState<
     "Cash" | "Card" | "Mobile"
@@ -1055,6 +1059,23 @@ export default function POSPage() {
     offlineMatchedIds,
   ]);
 
+  // "Selected items" discount: the money off is worked out from the chosen
+  // lines only, then sent as a fixed order discount (server re-validates it).
+  const effectiveDiscount = useMemo((): { type: DiscountType; value: string } => {
+    if (discountScope === "all") return { type: discountType, value: discountInput };
+    const parsed = parseNumericInput(discountInput);
+    if (!parsed.isValid) return { type: discountType, value: discountInput };
+    if (parsed.isEmpty || parsed.value <= 0) return { type: "fixed", value: "" };
+    const chosenSubtotal = cart
+      .filter((it) => discountKeys.includes(it.cartKey))
+      .reduce((sum, it) => sum + calculateLineTotal(it.unitPrice, it.quantity), 0);
+    const amount =
+      discountType === "percentage"
+        ? roundMoney((chosenSubtotal * Math.min(parsed.value, 100)) / 100)
+        : roundMoney(Math.min(parsed.value, chosenSubtotal));
+    return { type: "fixed", value: amount > 0 ? String(amount) : "" };
+  }, [discountScope, discountType, discountInput, cart, discountKeys]);
+
   // Shared calculation & validation via src/lib/calculations.ts
   const totals = useMemo(() => {
     const items = cart.map((item) => ({
@@ -1065,17 +1086,17 @@ export default function POSPage() {
     }));
     const base = calculateCartTotals({
       items,
-      discountType,
-      discountValue: discountInput,
+      discountType: effectiveDiscount.type,
+      discountValue: effectiveDiscount.value,
       amountReceived: "0",
     });
     return calculateCartTotals({
       items,
-      discountType,
-      discountValue: discountInput,
+      discountType: effectiveDiscount.type,
+      discountValue: effectiveDiscount.value,
       amountReceived: String(base.grandTotal),
     });
-  }, [cart, discountType, discountInput]);
+  }, [cart, effectiveDiscount]);
 
   const effectiveAmountReceivedRaw = String(totals.grandTotal);
 
@@ -1092,8 +1113,8 @@ export default function POSPage() {
           availableStock: productStockMap.get(item.id) ?? 0,
           stockMultiplier: item.stockMultiplier,
         })),
-        discountType,
-        discountRaw: discountInput,
+        discountType: effectiveDiscount.type,
+        discountRaw: effectiveDiscount.value,
         amountReceivedRaw: effectiveAmountReceivedRaw,
         customerName,
         customerMobile,
@@ -1101,8 +1122,7 @@ export default function POSPage() {
     [
       cart,
       productStockMap,
-      discountType,
-      discountInput,
+      effectiveDiscount,
       effectiveAmountReceivedRaw,
       customerName,
       customerMobile,
@@ -1269,6 +1289,8 @@ export default function POSPage() {
     setCart([]);
     setDiscountType("fixed");
     setDiscountInput("");
+    setDiscountScope("all");
+    setDiscountKeys([]);
     setAmountReceivedInput("");
     setPaymentMethod("Cash");
     setCustomerName("");
@@ -1495,8 +1517,8 @@ export default function POSPage() {
           quantity: it.quantity,
           stockMultiplier: it.stockMultiplier,
         })),
-        discountType,
-        discountValue: discountInput,
+        discountType: effectiveDiscount.type,
+        discountValue: effectiveDiscount.value,
         amountReceived: String(totals.grandTotal),
         paymentMethod,
         customerName: customerName.trim() || "Walk-in Customer",
@@ -1585,8 +1607,8 @@ export default function POSPage() {
             variant_id: it.variant_id,
             quantity: it.quantity,
           })),
-          discountType,
-          discountValue: discountInput,
+          discountType: effectiveDiscount.type,
+          discountValue: effectiveDiscount.value,
           amountReceived: String(totals.grandTotal),
           paymentMethod,
           customerName: customerName.trim(),
@@ -1900,6 +1922,10 @@ export default function POSPage() {
           setDiscountType={setDiscountType}
           discountInput={discountInput}
           setDiscountInput={setDiscountInput}
+          discountScope={discountScope}
+          setDiscountScope={setDiscountScope}
+          discountKeys={discountKeys}
+          onToggleDiscountKey={toggleDiscountKey}
           amountReceivedInput={amountReceivedInput}
           setAmountReceivedInput={setAmountReceivedInput}
           paymentMethod={paymentMethod}
@@ -1970,6 +1996,10 @@ export default function POSPage() {
             setDiscountType={setDiscountType}
             discountInput={discountInput}
             setDiscountInput={setDiscountInput}
+            discountScope={discountScope}
+            setDiscountScope={setDiscountScope}
+            discountKeys={discountKeys}
+            onToggleDiscountKey={toggleDiscountKey}
             amountReceivedInput={amountReceivedInput}
             setAmountReceivedInput={setAmountReceivedInput}
             paymentMethod={paymentMethod}
