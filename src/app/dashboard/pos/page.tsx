@@ -625,74 +625,6 @@ function SaleCartPanel({
           })}
         </div>
 
-        {/* Amount Received + Quick Chips (Cash only) */}
-        {paymentMethod === "Cash" && (
-          <div className="flex items-center gap-1.5">
-            <div className="relative flex-1 min-w-0">
-              <span className="absolute inset-y-0 left-3 flex items-center text-sm font-bold text-[#6b4d3e] pointer-events-none">
-                ৳
-              </span>
-              <input
-                type="text"
-                inputMode="decimal"
-                enterKeyHint="done"
-                value={amountReceivedInput}
-                onFocus={() => {
-                  setIsAmountFocused(true);
-                  setTimeout(() => {
-                    floatingBarRef.current?.scrollIntoView({
-                      block: "nearest",
-                    });
-                  }, 150);
-                }}
-                onBlur={() => setIsAmountFocused(false)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    e.currentTarget.blur();
-                  }
-                }}
-                onChange={(e) => setAmountReceivedInput(e.target.value)}
-                placeholder="0"
-                aria-label={t("checkout.amountReceived")}
-                className="w-full h-10 pl-7 pr-2.5 bg-white border border-[#ead4c6] rounded-xl text-sm font-extrabold text-gray-900 placeholder:text-gray-400 focus:outline-none focus:border-gray-900"
-              />
-            </div>
-
-            <button
-              type="button"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() =>
-                setAmountReceivedInput(
-                  totals.grandTotal > 0 ? totals.grandTotal.toFixed(2) : "0"
-                )
-              }
-              className="h-10 px-3 bg-white border border-[#ead4c6] hover:bg-gray-50 rounded-xl text-xs font-bold text-gray-800 shrink-0 transition-colors"
-            >
-              {t("checkout.exact")}
-            </button>
-
-            <button
-              type="button"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => setAmountReceivedInput(String(nextRoundNote))}
-              className="h-10 px-3 bg-white border border-[#ead4c6] hover:bg-gray-50 rounded-xl text-xs font-bold text-gray-800 shrink-0 transition-colors"
-            >
-              ৳{formatBDT(nextRoundNote).replace(/\.00$/, "")}
-            </button>
-
-            <button
-              type="button"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => setAmountReceivedInput("0")}
-              title={t("checkout.dueZero")}
-              className="h-10 px-2.5 bg-white border border-[#ead4c6] hover:bg-red-50 rounded-xl text-[11px] font-bold text-red-700 shrink-0 transition-colors"
-            >
-              {t("checkout.dueShort")}
-            </button>
-          </div>
-        )}
-
         {/* Subtotal + Discount */}
         {!isCompactBar && (
           <div className="space-y-1.5 pt-0.5">
@@ -788,18 +720,18 @@ function SaleCartPanel({
           </span>
         </div>
 
-        {/* Change or Due Pill */}
+        {/* Change or Due Pill (only when non-zero) */}
         {totals.dueAmount > 0 ? (
           <div className="px-3.5 py-2 rounded-xl bg-amber-100/90 text-amber-900 flex items-center justify-between text-xs font-bold">
             <span>{t("checkout.dueAmount")}</span>
             <span>৳{formatBDT(totals.dueAmount).replace(/\.00$/, "")}</span>
           </div>
-        ) : (
+        ) : totals.changeToReturn > 0 ? (
           <div className="px-3.5 py-2 rounded-xl bg-[#d8f3e5] text-[#11693b] flex items-center justify-between text-xs font-bold">
             <span>{t("checkout.changeToReturn")}</span>
             <span>৳{formatBDT(totals.changeToReturn).replace(/\.00$/, "")}</span>
           </div>
-        )}
+        ) : null}
 
         {/* Complete Sale CTA */}
         <button
@@ -1135,21 +1067,17 @@ export default function POSPage() {
       items,
       discountType,
       discountValue: discountInput,
-      amountReceived: amountReceivedInput,
+      amountReceived: "0",
     });
-    if (paymentMethod !== "Cash") {
-      return calculateCartTotals({
-        items,
-        discountType,
-        discountValue: discountInput,
-        amountReceived: String(base.grandTotal),
-      });
-    }
-    return base;
-  }, [cart, discountType, discountInput, amountReceivedInput, paymentMethod]);
+    return calculateCartTotals({
+      items,
+      discountType,
+      discountValue: discountInput,
+      amountReceived: String(base.grandTotal),
+    });
+  }, [cart, discountType, discountInput]);
 
-  const effectiveAmountReceivedRaw =
-    paymentMethod !== "Cash" ? String(totals.grandTotal) : amountReceivedInput;
+  const effectiveAmountReceivedRaw = String(totals.grandTotal);
 
   const saleValidation = useMemo(
     () =>
@@ -1569,7 +1497,7 @@ export default function POSPage() {
         })),
         discountType,
         discountValue: discountInput,
-        amountReceived: amountReceivedInput,
+        amountReceived: String(totals.grandTotal),
         paymentMethod,
         customerName: customerName.trim() || "Walk-in Customer",
         customerMobile: customerMobile.trim(),
@@ -1659,7 +1587,7 @@ export default function POSPage() {
           })),
           discountType,
           discountValue: discountInput,
-          amountReceived: amountReceivedInput,
+          amountReceived: String(totals.grandTotal),
           paymentMethod,
           customerName: customerName.trim(),
           customerMobile: customerMobile.trim(),
